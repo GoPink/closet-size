@@ -1,0 +1,43 @@
+<!DOCTYPE html><meta charset="utf-8"><title>capture test</title><pre id="out">running</pre>
+<iframe id="f" style="width:390px;height:844px"></iframe>
+<script type="module">
+// 캡처 읽기 흐름을 실제 서버로 확인한다 (크레딧을 조금 쓴다).
+// 실행: http://localhost:8766/tools/capture-test.html#token=<접근 비밀번호>
+const out = document.getElementById('out');
+if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+  out.textContent = '이 테스트는 로컬에서만 실행됩니다.';
+  throw new Error('Local test only');
+}
+const token = new URLSearchParams(location.hash.slice(1)).get('token');
+history.replaceState(null, '', location.pathname); // 주소창에서 비밀번호 제거
+const log = [];
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const waitFor = async (fn, label) => { for (let i = 0; i < 20000; i++) { try { if (fn()) return; } catch {} await wait(20); } throw new Error('timeout: ' + label); };
+try {
+  if (!token) throw new Error('#token= 이 필요합니다');
+  localStorage.setItem('closet.accessToken', token);
+  const f = document.getElementById('f');
+  f.src = '../index.html#/new';
+  await waitFor(() => f.contentDocument?.querySelector('[data-capture]'), 'form');
+  const d = f.contentDocument, w = f.contentWindow;
+  d.querySelector('[name=size]').value = '100';
+  const blob = await (await fetch('fixtures/size-chart.png')).blob();
+  const dt = new w.DataTransfer();
+  dt.items.add(new w.File([blob], 'chart.png', { type: 'image/png' }));
+  const input = d.querySelector('[data-capture]');
+  input.files = dt.files;
+  input.dispatchEvent(new w.Event('change'));
+  await waitFor(() => { const st = d.querySelector('.capture-status').textContent; return !st.includes('읽는 중') && (st || d.querySelectorAll('.parse-result [data-size]').length); }, 'extract');
+  log.push('status: ' + (d.querySelector('.capture-status').textContent || '(none)'));
+  log.push('sizes: ' + [...d.querySelectorAll('.parse-result [data-size]')].map((b) => b.textContent + (b.classList.contains('on') ? '*' : '')).join(' '));
+  log.push('colors: ' + [...d.querySelectorAll('.parse-result [data-color]')].map((b) => b.textContent).join(' '));
+  log.push('measures: ' + [...d.querySelectorAll('.measure-inputs input')].map((i) => i.name.slice(2) + '=' + i.value).join(' '));
+  d.querySelector('[data-color]')?.click();
+  log.push('color field: ' + d.querySelector('[name=color]').value);
+} catch (err) {
+  log.push('ERROR ' + err.message);
+} finally {
+  localStorage.removeItem('closet.accessToken');
+}
+out.textContent = log.join('\n');
+</script>

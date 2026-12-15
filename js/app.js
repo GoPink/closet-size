@@ -2,6 +2,7 @@ import * as db from './db.js';
 import { MEASURES, CATEGORIES, BRANDS, FIT, COLORS, measureKeysFor } from './measures.js';
 import { parseSizeTable } from './sizeParser.js';
 import { MAX_BACKUP_BYTES, safeFit, safeItemId, safePhoto, safeProductUrl } from './records.js';
+import { extractSizeTable, getAccessToken, setAccessToken } from './extract.js';
 
 const view = document.getElementById('view');
 const titleEl = document.getElementById('page-title');
@@ -47,6 +48,38 @@ function resizeImage(file, max = 640) {
       reject(new Error('사진을 읽지 못했습니다.'));
     };
     img.src = URL.createObjectURL(file);
+  });
+}
+
+/** 캡처 버튼 + 상태 문구. 파일을 고르면 onTable({ table, colors })를 부른다. */
+function captureButtonHTML() {
+  return `
+    <div class="capture">
+      <label class="btn">📷 캡처로 읽기<input type="file" accept="image/*" data-capture hidden></label>
+      <span class="hint capture-status"></span>
+    </div>`;
+}
+
+function bindCapture(root, onTable) {
+  const input = root.querySelector('[data-capture]');
+  const status = root.querySelector('.capture-status');
+  const button = input.closest('.btn');
+  input.addEventListener('change', async () => {
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    button.classList.add('busy');
+    status.textContent = '사이즈표를 읽는 중… (5~10초)';
+    try {
+      const result = await extractSizeTable(file);
+      status.textContent = '';
+      onTable(result);
+      toast(`사이즈 ${result.table.rows.length}개를 읽었어요. 숫자가 맞는지 확인하세요.`);
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      button.classList.remove('busy');
+    }
   });
 }
 
@@ -222,9 +255,10 @@ async function renderForm(id) {
       </section>
 
       <section class="panel">
-        <h3>사이즈표 붙여넣기</h3>
-        <p class="hint">공식 상품 페이지의 <b>실측 사이즈표</b>를 길게 눌러 복사한 뒤 붙여넣으세요. 내 사이즈 줄을 고르면 아래 수치가 자동으로 채워져요.</p>
-        <textarea name="paste" rows="4" placeholder="사이즈  총장  어깨너비  가슴단면  소매길이&#10;95  67  47  55  58&#10;100  69  49  57  59.5"></textarea>
+        <h3>사이즈표 가져오기</h3>
+        <p class="hint">상품 페이지의 <b>실측 사이즈표</b>를 캡처해서 올리거나, 표를 복사해 붙여넣으세요. 내 사이즈를 고르면 아래 수치가 채워져요. 둘 다 어려우면 아래에 직접 입력하세요.</p>
+        ${captureButtonHTML()}
+        <textarea name="paste" rows="3" placeholder="또는 여기에 붙여넣기&#10;사이즈  총장  어깨너비  가슴단면  소매길이&#10;100  69  49  57  59.5"></textarea>
         <div class="parse-result"></div>
       </section>
 
@@ -277,10 +311,14 @@ async function renderForm(id) {
     parseBox.querySelectorAll('[data-size]').forEach((b) => b.classList.toggle('on', b.dataset.size === row.size));
   };
 
+  let colorOptions = [];
   const drawParse = () => {
     if (!sizeTable) { parseBox.innerHTML = ''; return; }
     parseBox.innerHTML = `
       ${sizeTable.halved?.length ? `<p class="hint warn">둘레 값은 단면(÷2)으로 바꿨어요: ${sizeTable.halved.map((k) => MEASURES[k].label).join(', ')}</p>` : ''}
+      ${colorOptions.length ? `<p class="hint">색상을 고르세요</p>
+        <div class="chips">${colorOptions.map((c) =>
+          `<button type="button" class="chip ${c === f.color.value ? 'on' : ''}" data-color="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
       <p class="hint">내 사이즈를 고르세요</p>
       <div class="chips">${sizeTable.rows.map((r) =>
         `<button type="button" class="chip ${r.size === f.size.value ? 'on' : ''}" data-size="${esc(r.size)}">${esc(r.size)}</button>`).join('')}</div>
@@ -288,8 +326,25 @@ async function renderForm(id) {
       <button type="button" class="link" data-act="clear-table">사이즈표 지우기</button>`;
     parseBox.querySelectorAll('[data-size]').forEach((b) =>
       b.addEventListener('click', () => applyRow(sizeTable.rows.find((r) => r.size === b.dataset.size))));
+    parseBox.querySelectorAll('[data-color]').forEach((b) => b.addEventListener('click', () => {
+      f.color.value = b.dataset.color;
+      parseBox.querySelectorAll('[data-color]').forEach((x) => x.classList.toggle('on', x === b));
+    }));
   };
   drawParse();
+
+  const useTable = (table) => {
+    sizeTable = table;
+    drawParse();
+    const match = table.rows.find((r) => r.size.toLowerCase() === f.size.value.trim().toLowerCase());
+    if (match) applyRow(match);
+  };
+
+  bindCapture(form, ({ table, colors }) => {
+    colorOptions = colors;
+    f.paste.value = '';
+    useTable(table);
+  });
 
   f.paste.addEventListener('input', () => {
     const text = f.paste.value;
@@ -299,10 +354,8 @@ async function renderForm(id) {
       parseBox.innerHTML = '<p class="hint warn">사이즈표를 읽지 못했어요. 표 전체(항목 이름 포함)를 복사했는지 확인하거나 아래에 직접 입력하세요.</p>';
       return;
     }
-    sizeTable = parsed;
-    drawParse();
-    const match = parsed.rows.find((r) => r.size.toLowerCase() === f.size.value.trim().toLowerCase());
-    if (match) applyRow(match);
+    colorOptions = [];
+    useTable(parsed);
     toast(`사이즈 ${parsed.rows.length}개를 읽었어요.`);
   });
 
@@ -329,7 +382,7 @@ async function renderForm(id) {
     const act = e.target.dataset?.act;
     if (act === 'cancel') history.back();
     if (act === 'rm-photo') { photo = null; form.querySelector('.photo-preview').innerHTML = ''; }
-    if (act === 'clear-table') { sizeTable = null; f.paste.value = ''; drawParse(); }
+    if (act === 'clear-table') { sizeTable = null; colorOptions = []; f.paste.value = ''; drawParse(); }
   });
 
   form.addEventListener('submit', async (e) => {
@@ -372,7 +425,7 @@ async function renderCompare(params) {
 
   view.innerHTML = `
     <section class="panel">
-      <p class="hint">사려는 옷의 사이즈표를 붙여넣으면, 기준으로 고른 내 옷과 사이즈별 차이를 보여주고 가장 가까운 사이즈를 추천해요.</p>
+      <p class="hint">사려는 옷의 사이즈표를 캡처해서 올리거나 붙여넣으면, 기준으로 고른 내 옷과 사이즈별 차이를 보여주고 가장 가까운 사이즈를 추천해요.</p>
       <label>기준 옷 (내 옷장)
         <select name="ref">
           ${Object.entries(CATEGORIES).map(([ck, c]) => {
@@ -382,20 +435,21 @@ async function renderCompare(params) {
           }).join('')}
         </select>
       </label>
-      <label>사려는 옷의 사이즈표
-        <textarea name="paste" rows="5" placeholder="공식 페이지의 실측 사이즈표를 복사해서 붙여넣으세요"></textarea>
-      </label>
+      <label>사려는 옷의 사이즈표</label>
+      ${captureButtonHTML()}
+      <textarea name="paste" rows="4" placeholder="또는 상품 페이지의 실측 사이즈표를 복사해서 붙여넣으세요"></textarea>
     </section>
     <section class="result"></section>`;
 
   const refSel = view.querySelector('[name=ref]');
   const paste = view.querySelector('[name=paste]');
   const out = view.querySelector('.result');
+  let imageTable = null; // 캡처로 읽은 표. 붙여넣기를 하면 버린다.
 
   const draw = () => {
     const ref = items.find((it) => it.id === refSel.value);
-    const table = parsedTable(paste.value);
-    if (!paste.value.trim()) {
+    const table = imageTable ?? parsedTable(paste.value);
+    if (!imageTable && !paste.value.trim()) {
       out.innerHTML = `<section class="panel"><h3>기준: ${esc(ref.name || ref.code)} (${esc(ref.size)})</h3>
         <div class="measure-grid">${measureKeysFor(ref.category, ref.measurements).map((k) =>
           `<div><span>${MEASURES[k].label}</span><b>${fmt(ref.measurements[k])}</b></div>`).join('')}</div></section>`;
@@ -431,7 +485,12 @@ async function renderCompare(params) {
   };
 
   refSel.addEventListener('change', draw);
-  paste.addEventListener('input', draw);
+  paste.addEventListener('input', () => { imageTable = null; draw(); });
+  bindCapture(view, ({ table }) => {
+    imageTable = table;
+    paste.value = '';
+    draw();
+  });
   draw();
 }
 
@@ -443,6 +502,18 @@ async function renderSettings() {
   const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
 
   view.innerHTML = `
+    <section class="panel">
+      <h3>캡처 읽기 (AI)</h3>
+      <p class="hint">사이즈표 캡처를 읽으려면 접근 비밀번호가 필요해요. 이 기기에만 저장돼요. 한 번 읽을 때 수십 원 정도 들고, 하루 20회까지 쓸 수 있어요.</p>
+      <form class="token-form" autocomplete="off">
+        <input type="password" name="token" placeholder="접근 비밀번호" maxlength="200" autocomplete="off">
+        <div class="actions">
+          <button type="submit" class="btn primary">저장</button>
+          <button type="button" class="btn" data-act="clear-token">지우기</button>
+        </div>
+      </form>
+      <p class="hint token-status">${getAccessToken() ? '저장됨' : '아직 입력하지 않았어요'}</p>
+    </section>
     <section class="panel">
       <h3>백업</h3>
       <p class="hint">데이터는 이 기기 안에만 저장돼요. 기기를 바꾸거나 앱을 지우기 전에 백업 파일을 저장하세요. (등록된 옷 ${items.length}벌)</p>
@@ -459,6 +530,22 @@ async function renderSettings() {
         ? 'Safari 하단의 공유 버튼 → "홈 화면에 추가"를 누르세요.'
         : '브라우저 메뉴(⋮) → "앱 설치" 또는 "홈 화면에 추가"를 누르세요.'}</p>
     </section>`;
+
+  const tokenForm = view.querySelector('.token-form');
+  const tokenStatus = view.querySelector('.token-status');
+  tokenForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const token = tokenForm.elements.token.value.trim();
+    if (!token) { toast('비밀번호를 입력하세요.'); return; }
+    setAccessToken(token);
+    tokenForm.elements.token.value = '';
+    tokenStatus.textContent = '저장됨';
+    toast('저장했어요.');
+  });
+  tokenForm.querySelector('[data-act=clear-token]').addEventListener('click', () => {
+    setAccessToken('');
+    tokenStatus.textContent = '아직 입력하지 않았어요';
+  });
 
   view.querySelector('#export').addEventListener('click', async () => {
     const blob = new Blob([await db.exportJSON()], { type: 'application/json' });

@@ -159,3 +159,11 @@ main { max-width: 640px; margin: 0 auto; padding: 0 12px; }
   bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 16px);
   background: rgba(28, 25, 23, .9); color: #fff; padding: 10px 16px; border-radius: 20px; font-size: 14px;
 }
+
+/* 캡처 읽기 */
+.capture { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.capture .capture-status { margin: 0; flex: 1; min-width: 0; }
+.btn.busy { opacity: .5; pointer-events: none; }
+.token-form input { display: block; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 16px; }
+/* 파일 선택용 label 버튼: 입력칸 제목 스타일(.form label, .panel label)을 덮어쓴다 */
+.panel label.btn, .form label.btn { display: inline-flex; align-items: center; justify-content: center; margin: 0; font-size: 15px; color: var(--text); }

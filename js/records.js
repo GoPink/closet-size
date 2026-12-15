@@ -65,11 +65,21 @@ function readSizeTable(table, index) {
   const { keys, rows, halved = [], orientation } = table;
   if (!Array.isArray(keys) || keys.length > Object.keys(MEASURES).length || !keys.every(isMeasureKey) ||
       !Array.isArray(halved) || halved.length > keys.length || !halved.every((key) => keys.includes(key)) ||
-      !Array.isArray(rows) || rows.length > 200 || (orientation != null && !['rows', 'columns'].includes(orientation))) {
+      !Array.isArray(rows) || rows.length > 200 || (orientation != null && !['rows', 'columns', 'image'].includes(orientation))) {
     throw invalidItem(index);
   }
   return { keys, halved, orientation, rows: rows.map((row) => {
     if (!isRecord(row) || typeof row.size !== 'string' || row.size.length > 2048) throw invalidItem(index);
     return { size: row.size, values: readMeasurements(row.values, index) };
   }) };
+}
+
+/** 캡처 읽기 서버의 응답을 앱의 사이즈표 형식으로 검증한다. 형식이 틀리면 null. */
+export function toSizeTable(data) {
+  try {
+    if (!isRecord(data) || !Array.isArray(data.rows) || data.rows.length === 0 || data.rows.length > 30) return null;
+    return readSizeTable({ keys: data.keys, rows: data.rows, halved: [], orientation: 'image' }, 0);
+  } catch {
+    return null;
+  }
 }

@@ -1,0 +1,16 @@
+{
+  // 옷장 앱 사이즈표 읽기 서버 (캡처 → 실측 수치). 배포: npx wrangler deploy
+  "name": "closet-lookup",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "kv_namespaces": [
+    { "binding": "LOOKUP_KV", "id": "fc7c419ae6be49b8917aecb39ede1913" }
+  ],
+  "vars": {
+    "ALLOWED_ORIGINS": "https://gopink.github.io,http://localhost:8765,http://localhost:8766",
+    "DAILY_LIMIT": "20"
+  }
+}
