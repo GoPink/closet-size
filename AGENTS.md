@@ -12,6 +12,9 @@
   - 접근 비밀번호(`ACCESS_TOKEN`), 한국 시간 기준 하루 한도, 허용 출처(`ALLOWED_ORIGINS`)로 보호한다. 비밀번호는 기기 브라우저의 localStorage(`closet.accessToken`)에 저장한다.
   - 측정 항목이나 분류를 바꾸면 `worker/src/claude.js`의 `MEASURE_KEYS`, `CATEGORY_KEYS`, 프롬프트도 함께 바꾼다.
 
+## 디자인
+- 화면을 만들거나 고칠 때는 `DESIGN.md`(미니멀 모노톤)를 따른다. 색·크기는 `css/style.css`의 `:root` 변수만 쓴다.
+
 ## 실행과 테스트
 - `python tools/serve_local.py` → http://localhost:8765
 - 테스트 페이지는 `python tools/serve_local.py --port 8766`으로 별도 포트에서 연다 (실제 데이터를 쓰기 때문).
