@@ -10,18 +10,18 @@ const ALIASES = Object.entries(MEASURES)
   .flatMap(([key, m]) => m.aliases.map((alias) => ({ alias, key })))
   .sort((a, b) => b.alias.length - a.alias.length);
 
-const IGNORABLE = /^(cm|\(cm\)|단위|단위:cm|사이즈|size|구분|실측|실측사이즈|치수|-+|:)$/i;
+const IGNORABLE = /^(cm|mm|\(cm\)|단위|단위:cm|단위:mm|사이즈|size|구분|실측|실측사이즈|치수|-+|:)$/i;
 const NUMBER = /^-?\d+(?:\.\d+)?$/;
 const MISSING = /^(-|–|—|x|n\/a)$/i;
 
 function normalize(text) {
   return text
     .replace(/\r/g, '')
-    .replace(/(가슴|허리|엉덩이|허벅지|밑단|소매|어깨|힙|팔)\s+(단면|둘레|너비|길이|기장|통|폭)/g, '$1$2')
+    .replace(/(가슴|허리|엉덩이|허벅지|밑단|소매부리|소매|어깨|힙|팔|신발|발볼|발|굽|솔)\s+(단면|둘레|너비|길이|기장|높이|통|폭)/g, '$1$2')
     .replace(/총\s+(장|기장|길이)/g, '총$1')
     .replace(/밑위\s+길이/g, '밑위길이')
-    .replace(/(\d)\s*cm\b/gi, '$1')
-    .replace(/\(\s*cm\s*\)/gi, ' ');
+    .replace(/(\d)\s*(cm|mm)\b/gi, '$1')
+    .replace(/\(\s*(cm|mm)\s*\)/gi, ' ');
 }
 
 function tokenize(text) {

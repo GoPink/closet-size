@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = frozenset({
     "index.html", "manifest.webmanifest", "sw.js", "css/style.css",
     "icons/icon-192.png", "icons/icon-512.png", "js/app.js", "js/db.js",
-    "js/extract.js", "js/measures.js", "js/records.js", "js/sizeParser.js",
+    "js/extract.js", "js/images.js", "js/measures.js", "js/recommend.js", "js/records.js", "js/sizeParser.js",
     "tools/parser-test.html", "tools/ui-test.html", "tools/shot.html",
     "tools/backup-test.html", "tools/capture-test.html", "tools/fixtures/size-chart.png",
 })

@@ -4,9 +4,13 @@
 
 ## 구조
 - 앱은 빌드 과정 없는 정적 웹앱이다. 앱에는 프레임워크나 npm 패키지를 추가하지 않는다. Node.js는 `worker/` 배포에만 쓴다.
-- `js/app.js`: 화면과 해시 라우터. `js/db.js`: IndexedDB. `js/records.js`: 백업 검증과 값 검사 함수. `js/sizeParser.js`: 사이즈표 텍스트 해석. `js/measures.js`: 측정 항목, 카테고리, 브랜드. `js/extract.js`: 캡처 읽기 서버 호출.
-- 옷 데이터는 기기 IndexedDB에만 있다. 서버는 캡처 이미지를 읽기만 하고 아무것도 저장하지 않는다.
-- `worker/`: 캡처 읽기 서버 (Cloudflare Worker, https://closet-lookup.closet-lookup.workers.dev). `POST /extract`에 이미지를 받아 Claude API(`claude-opus-5-5`, 구조화된 출력)로 실측 사이즈표를 읽는다. 접근 비밀번호(`ACCESS_TOKEN`), 하루 한도(`DAILY_LIMIT`), 허용 출처(`ALLOWED_ORIGINS`)로 보호한다.
+- `js/app.js`: 화면과 해시 라우터. `js/db.js`: IndexedDB. `js/records.js`: 백업 검증과 값 검사 함수. `js/sizeParser.js`: 사이즈표 텍스트 해석. `js/measures.js`: 측정 항목(단위 포함), 카테고리(11개 + 예전 분류 `legacy`), 브랜드. `js/extract.js`: 서버 호출(캡처 읽기, 품번 조회).
+- 옷 데이터는 기기 IndexedDB에만 있다. 서버는 캡처를 Claude에 보내고, Durable Object에는 날짜와 사용 횟수만 기록한다.
+- `worker/`: 서버 (Cloudflare Worker, https://closet-lookup.closet-lookup.workers.dev), Claude API(`claude-opus-5-5`).
+  - `POST /extract`: 캡처 1~3장(한 사이즈표를 나눠 찍은 것)과 분류 힌트를 받아 구조화된 출력으로 실측 사이즈표를 읽는다. 하루 한도 `DAILY_LIMIT`.
+  - `POST /identify`: 브랜드와 품번으로 웹 검색(검색만, 페이지 가져오기 없음)을 해서 상품명과 분류를 찾는다. 하루 한도 `IDENTIFY_LIMIT`.
+  - 접근 비밀번호(`ACCESS_TOKEN`), 한국 시간 기준 하루 한도, 허용 출처(`ALLOWED_ORIGINS`)로 보호한다. 비밀번호는 기기 브라우저의 localStorage(`closet.accessToken`)에 저장한다.
+  - 측정 항목이나 분류를 바꾸면 `worker/src/claude.js`의 `MEASURE_KEYS`, `CATEGORY_KEYS`, 프롬프트도 함께 바꾼다.
 
 ## 실행과 테스트
 - `python tools/serve_local.py` → http://localhost:8765
@@ -14,7 +18,7 @@
   - `tools/parser-test.html`: 사이즈표 해석
   - `tools/backup-test.html`: 백업 불러오기와 악성 입력 차단
   - `tools/ui-test.html`: 등록 → 저장 → 비교 흐름
-  - `tools/capture-test.html#token=<접근 비밀번호>`: 캡처 읽기 전체 흐름 (실제 서버 호출, 크레딧 소량 사용)
+  - `tools/capture-test.html`: 모의 서버 응답으로 품번 조회, 캡처 2장 읽기, 색상 반영과 소수점 실측값 저장
 - 새 파일을 추가하면 `tools/serve_local.py`의 `FILES`와 `sw.js`의 `SHELL`에도 넣는다.
 - 헤드리스 Edge로 확인할 때 IndexedDB 작업은 `--virtual-time-budget`과 함께 타이머를 계속 돌려야 끝난다 (테스트 페이지들의 tick 참고).
 
@@ -26,6 +30,6 @@
 - 서버 응답은 믿지 않는다: 앱은 `records.js`의 `toSizeTable`로 다시 검증한다.
 
 ## 배포
-- 서버: `worker/`에서 `npx wrangler deploy`. 비밀 값은 `npx wrangler secret put <이름>`으로만 넣는다 (PowerShell에서는 `npx.cmd`, 키는 `Get-Clipboard |`로 파이프). `worker/.access-token`은 앱 접근 비밀번호이며 커밋하지 않는다. 로그는 `npx wrangler tail`.
+- 서버: `worker/`에서 `npx wrangler deploy`. 최초 배포 시 SQLite Durable Object 마이그레이션이 적용되고 하루 사용 횟수는 새 저장소에서 시작한다. 비밀 값은 `npx wrangler secret put <이름>`으로 넣는다 (PowerShell에서는 `npx.cmd`). `worker/.access-token`은 커밋하지 않는다. 로그는 `npx wrangler tail`.
 - GitHub Pages: https://gopink.github.io/closet-size/ (저장소 GoPink/closet-size, `main` 브랜치 루트). push하면 1~2분 뒤 반영된다.
 - 앱 파일을 바꿔 배포할 때는 `sw.js`의 `CACHE` 버전 숫자를 올린다. 올리지 않으면 설치된 앱의 오프라인 사본이 갱신되지 않는다.

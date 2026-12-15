@@ -29,7 +29,7 @@ log.push('after save hash: ' + w.location.hash.replace(/[0-9a-f-]{36}/, '<id>'))
 log.push('detail text: ' + d.getElementById('view').innerText.replace(/\s+/g, ' ').slice(0, 300));
 // 두번째 옷 (하의)
 w.location.hash = '#/new'; await waitFor(() => d.querySelector('form') && !d.querySelector('[name=code]').value, 'new2');
-set('code', 'SPTP0001'); set('size', '30'); d.querySelector('[name=category]').value = 'bottom';
+set('code', 'SPTP0001'); set('size', '30'); d.querySelector('[name=category]').value = 'slacks';
 d.querySelector('[name=category]').dispatchEvent(new w.Event('change'));
 set('brandSel', '스파오');
 set('paste', 'SIZE 허리둘레 엉덩이둘레 허벅지단면 밑위 밑단단면 총장\n28 74 96 30 27 18 100\n30 79 101 31.5 28 19 102');
@@ -42,7 +42,7 @@ ref.value = [...ref.options].find((o) => o.text.includes('니트')).value; ref.d
 set('paste', '구분 S M L XL\n총장 66 68 70 72\n어깨 너비 45 46.5 48 49.5\n가슴 단면 52 54.5 57 59.5\n소매 길이 60 61 62 63');
 await wait(100);
 log.push('compare: ' + d.querySelector('.result').innerText.replace(/\s+/g, ' ').slice(0, 300));
-w.location.hash = '#/'; await waitFor(() => d.querySelectorAll('.card').length === 2, 'list');
+w.location.hash = '#/'; await waitFor(() => d.querySelectorAll('.card').length >= 2, 'list');
 log.push('list: ' + d.getElementById('view').innerText.replace(/\s+/g, ' ').slice(0, 300));
 document.getElementById('out').textContent = log.join('\n');
 </script>

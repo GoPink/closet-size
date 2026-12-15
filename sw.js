@@ -1,6 +1,6 @@
 // 앱 파일을 캐시해 오프라인에서도 열리게 한다. 파일을 바꾸면 CACHE 버전을 올릴 것.
 const CACHE_PREFIX = `closet:${self.registration.scope}:`;
-const CACHE = `${CACHE_PREFIX}3`;
+const CACHE = `${CACHE_PREFIX}5`;
 const SHELL = [
   './',
   'index.html',
@@ -9,7 +9,9 @@ const SHELL = [
   'js/app.js',
   'js/db.js',
   'js/extract.js',
+  'js/images.js',
   'js/measures.js',
+  'js/recommend.js',
   'js/records.js',
   'js/sizeParser.js',
   'icons/icon-192.png',

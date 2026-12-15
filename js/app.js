@@ -1,8 +1,10 @@
 import * as db from './db.js';
-import { MEASURES, CATEGORIES, BRANDS, FIT, COLORS, measureKeysFor } from './measures.js';
+import { MEASURES, CATEGORIES, BRANDS, FIT, COLORS, measureKeysFor, unitOf } from './measures.js';
 import { parseSizeTable } from './sizeParser.js';
 import { MAX_BACKUP_BYTES, safeFit, safeItemId, safePhoto, safeProductUrl } from './records.js';
-import { extractSizeTable, getAccessToken, setAccessToken } from './extract.js';
+import { extractSizeTable, identifyProduct, getAccessToken, setAccessToken, MAX_CAPTURES } from './extract.js';
+import { resizeToJpeg } from './images.js';
+import { compareSizes } from './recommend.js';
 
 const view = document.getElementById('view');
 const titleEl = document.getElementById('page-title');
@@ -10,6 +12,10 @@ const titleEl = document.getElementById('page-title');
 // ---------- 유틸 ----------
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => (n == null || n === '' ? '-' : Number(n).toString());
+// 측정 이름. cm가 아닌 항목만 단위를 붙인다.
+const mlabel = (k) => (MEASURES[k] ? MEASURES[k].label + (unitOf(k) === 'cm' ? '' : ` (${unitOf(k)})`) : k);
+// 여러 항목의 공통 단위 (섞여 있으면 빈 문자열)
+const unitFor = (keys) => (new Set(keys.map(unitOf)).size === 1 ? unitOf(keys[0]) : '');
 const num = (v) => (v === '' || v == null || isNaN(Number(v)) ? null : Number(v));
 const parsedTable = (text) => {
   if (text.length > 20000) return null;
@@ -31,53 +37,38 @@ function setTitle(text, tab) {
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
 }
 
-function resizeImage(file, max = 640) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, max / Math.max(img.width, img.height));
-      const c = document.createElement('canvas');
-      c.width = Math.round(img.width * scale);
-      c.height = Math.round(img.height * scale);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(img.src);
-      resolve(c.toDataURL('image/jpeg', 0.8));
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(img.src);
-      reject(new Error('사진을 읽지 못했습니다.'));
-    };
-    img.src = URL.createObjectURL(file);
-  });
-}
-
-/** 캡처 버튼 + 상태 문구. 파일을 고르면 onTable({ table, colors })를 부른다. */
+/** 캡처 버튼 + 상태 문구. 파일(최대 3장)을 고르면 onTable({ table, colors })를 부른다. */
 function captureButtonHTML() {
   return `
     <div class="capture">
-      <label class="btn">📷 캡처로 읽기<input type="file" accept="image/*" data-capture hidden></label>
+      <label class="btn">📷 캡처로 읽기<input type="file" accept="image/*" multiple data-capture hidden></label>
       <span class="hint capture-status"></span>
-    </div>`;
+    </div>
+    <p class="hint">표가 길면 나눠 찍은 캡처를 최대 ${MAX_CAPTURES}장까지 한 번에 고르세요.</p>`;
 }
 
-function bindCapture(root, onTable) {
+function bindCapture(root, onTable, getCategory = () => 'etc') {
   const input = root.querySelector('[data-capture]');
   const status = root.querySelector('.capture-status');
   const button = input.closest('.btn');
   input.addEventListener('change', async () => {
-    const file = input.files[0];
+    const files = [...input.files];
     input.value = '';
-    if (!file) return;
+    if (!files.length || input.disabled) return;
+    if (files.length > MAX_CAPTURES) { toast(`캡처는 ${MAX_CAPTURES}장까지 고를 수 있어요.`); return; }
+    input.disabled = true;
     button.classList.add('busy');
-    status.textContent = '사이즈표를 읽는 중… (5~10초)';
+    status.textContent = files.length > 1 ? `캡처 ${files.length}장을 읽는 중…` : '사이즈표를 읽는 중…';
     try {
-      const result = await extractSizeTable(file);
+      const result = await extractSizeTable(files, getCategory());
+      if (!root.contains(input) || !input.isConnected) return;
       status.textContent = '';
       onTable(result);
       toast(`사이즈 ${result.table.rows.length}개를 읽었어요. 숫자가 맞는지 확인하세요.`);
     } catch (err) {
       status.textContent = err.message;
     } finally {
+      input.disabled = false;
       button.classList.remove('busy');
     }
   });
@@ -87,7 +78,7 @@ function sizeTableHTML(table, { highlight, keys } = {}) {
   const cols = keys ?? table.keys;
   return `
     <div class="table-wrap"><table class="size-table">
-      <thead><tr><th>사이즈</th>${cols.map((k) => `<th>${esc(MEASURES[k]?.label ?? k)}</th>`).join('')}</tr></thead>
+      <thead><tr><th>사이즈</th>${cols.map((k) => `<th>${esc(mlabel(k))}</th>`).join('')}</tr></thead>
       <tbody>${table.rows.map((r) => `
         <tr class="${r.size === highlight ? 'hl' : ''}"><td>${esc(r.size)}</td>${cols.map((k) => `<td>${fmt(r.values[k])}</td>`).join('')}</tr>`).join('')}
       </tbody>
@@ -152,7 +143,7 @@ function cardHTML(it) {
           <b>${esc(it.size)}</b>${it.color ? ` · ${esc(it.color)}` : ''}
           ${fit ? `<span class="fit fit-${fit}">${FIT[fit]}</span>` : ''}
         </div>
-        <div class="measures">${keys.map((k) => `${MEASURES[k].label} ${fmt(it.measurements[k])}`).join(' · ')}</div>
+        <div class="measures">${keys.map((k) => `${MEASURES[k].label} ${fmt(it.measurements[k])}${unitOf(k) === 'cm' ? '' : unitOf(k)}`).join(' · ')}</div>
       </div>
     </a></li>`;
 }
@@ -186,9 +177,9 @@ async function renderDetail(id) {
     </section>
 
     <section class="panel">
-      <h3>내 사이즈 실측 (cm)</h3>
+      <h3>내 사이즈 실측 <small class="muted">단위 cm</small></h3>
       <div class="measure-grid">
-        ${keys.map((k) => `<div><span>${MEASURES[k].label}</span><b>${fmt(it.measurements?.[k])}</b></div>`).join('')}
+        ${keys.map((k) => `<div><span>${esc(mlabel(k))}</span><b>${fmt(it.measurements?.[k])}</b></div>`).join('')}
       </div>
     </section>
 
@@ -215,7 +206,7 @@ async function renderDetail(id) {
 // ---------- 등록 / 수정 ----------
 async function renderForm(id) {
   const existing = id ? await db.get(id) : null;
-  const it = existing ?? { category: 'top', measurements: {}, brand: BRANDS[0] };
+  const it = existing ?? { category: 'etc', measurements: {}, brand: BRANDS[0] };
   setTitle(existing ? '옷 정보 수정' : '옷 등록', existing ? 'list' : 'new');
 
   let sizeTable = it.sizeTable ?? null;
@@ -239,11 +230,16 @@ async function renderForm(id) {
           <label>품번 <input name="code" maxlength="2048" value="${esc(it.code)}" placeholder="예: MYKT7102" autocapitalize="characters"></label>
           <label>사이즈 <input name="size" maxlength="2048" value="${esc(it.size)}" placeholder="예: 100, L" required></label>
         </div>
+        <div class="capture">
+          <button type="button" class="btn" data-act="identify">🔍 품번으로 조회</button>
+          <span class="hint identify-status"></span>
+        </div>
         <label>상품명 (선택) <input name="name" maxlength="2048" value="${esc(it.name)}" placeholder="예: 울 블렌드 니트"></label>
         <div class="row2">
           <label>종류
             <select name="category">
-              ${Object.entries(CATEGORIES).map(([k, c]) => `<option value="${k}" ${it.category === k ? 'selected' : ''}>${c.label}</option>`).join('')}
+              ${Object.entries(CATEGORIES).filter(([k, c]) => !c.legacy || it.category === k).map(([k, c]) =>
+                `<option value="${k}" ${it.category === k ? 'selected' : ''}>${c.label}</option>`).join('')}
             </select>
           </label>
           <label>색상
@@ -263,7 +259,7 @@ async function renderForm(id) {
       </section>
 
       <section class="panel">
-        <h3>내 사이즈 실측 (cm)</h3>
+        <h3>내 사이즈 실측 <small class="muted">단위 cm</small></h3>
         <div class="measure-inputs"></div>
       </section>
 
@@ -299,8 +295,8 @@ async function renderForm(id) {
   const drawMeasures = (values) => {
     const keys = measureKeysFor(f.category.value, values);
     measureBox.innerHTML = keys.map((k) => `
-      <label>${MEASURES[k].label}
-        <input name="m_${k}" type="number" step="0.5" inputmode="decimal" value="${Number.isFinite(values[k]) ? values[k] : ''}">
+      <label>${esc(mlabel(k))}
+        <input name="m_${k}" type="number" step="any" inputmode="decimal" value="${Number.isFinite(values[k]) ? values[k] : ''}">
       </label>`).join('');
   };
   drawMeasures(it.measurements ?? {});
@@ -315,7 +311,7 @@ async function renderForm(id) {
   const drawParse = () => {
     if (!sizeTable) { parseBox.innerHTML = ''; return; }
     parseBox.innerHTML = `
-      ${sizeTable.halved?.length ? `<p class="hint warn">둘레 값은 단면(÷2)으로 바꿨어요: ${sizeTable.halved.map((k) => MEASURES[k].label).join(', ')}</p>` : ''}
+      ${sizeTable.halved?.length ? `<p class="hint warn">둘레 값은 단면(÷2)으로 바꿨어요: ${sizeTable.halved.map((k) => esc(mlabel(k))).join(', ')}</p>` : ''}
       ${colorOptions.length ? `<p class="hint">색상을 고르세요</p>
         <div class="chips">${colorOptions.map((c) =>
           `<button type="button" class="chip ${c === f.color.value ? 'on' : ''}" data-color="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
@@ -344,6 +340,35 @@ async function renderForm(id) {
     colorOptions = colors;
     f.paste.value = '';
     useTable(table);
+  }, () => f.category.value);
+
+  // 품번 조회: 상품명, 종류, (비어 있으면) 상품 링크를 채운다.
+  const identifyBtn = form.querySelector('[data-act=identify]');
+  const identifyStatus = form.querySelector('.identify-status');
+  identifyBtn.addEventListener('click', async () => {
+    const brand = f.brandSel.value === '__custom' ? f.brandCustom.value.trim() : f.brandSel.value;
+    const code = f.code.value.trim();
+    if (!brand || !code) { toast('브랜드와 품번을 먼저 입력하세요.'); return; }
+    if (identifyBtn.disabled) return;
+    identifyBtn.disabled = true;
+    identifyBtn.classList.add('busy');
+    identifyStatus.textContent = '상품을 찾는 중… (10~30초)';
+    try {
+      const found = await identifyProduct(brand, code);
+      if (!form.isConnected) return;
+      f.name.value = found.name;
+      if (f.category.value !== found.category) {
+        f.category.value = found.category;
+        drawMeasures(readMeasures());
+      }
+      if (!f.url.value.trim() && safeProductUrl(found.url)) f.url.value = found.url;
+      identifyStatus.textContent = `${CATEGORIES[found.category].label}(으)로 분류했어요. 다르면 종류를 바꿔 주세요.`;
+    } catch (err) {
+      identifyStatus.textContent = err.message;
+    } finally {
+      identifyBtn.disabled = false;
+      identifyBtn.classList.remove('busy');
+    }
   });
 
   f.paste.addEventListener('input', () => {
@@ -367,7 +392,7 @@ async function renderForm(id) {
     const file = f.photo.files[0];
     if (!file) return;
     try {
-      const resized = safePhoto(await resizeImage(file));
+      const resized = safePhoto(await resizeToJpeg(file, 640, 0.8));
       if (!resized) throw new Error('사진을 저장할 수 없습니다.');
       photo = resized;
       const preview = new Image();
@@ -452,35 +477,28 @@ async function renderCompare(params) {
     if (!imageTable && !paste.value.trim()) {
       out.innerHTML = `<section class="panel"><h3>기준: ${esc(ref.name || ref.code)} (${esc(ref.size)})</h3>
         <div class="measure-grid">${measureKeysFor(ref.category, ref.measurements).map((k) =>
-          `<div><span>${MEASURES[k].label}</span><b>${fmt(ref.measurements[k])}</b></div>`).join('')}</div></section>`;
+          `<div><span>${esc(mlabel(k))}</span><b>${fmt(ref.measurements[k])}</b></div>`).join('')}</div></section>`;
       return;
     }
     if (!table) { out.innerHTML = '<p class="hint warn pad">사이즈표를 읽지 못했어요. 항목 이름(총장, 가슴단면 등)까지 같이 복사해 주세요.</p>'; return; }
 
-    const keys = table.keys.filter((k) => Number.isFinite(ref.measurements[k]));
-    if (!keys.length) { out.innerHTML = '<p class="hint warn pad">기준 옷과 겹치는 측정 항목이 없어요. 같은 종류의 옷을 기준으로 골라보세요.</p>'; return; }
-
-    const scored = table.rows.map((r) => {
-      const diffs = Object.fromEntries(keys.map((k) => [k, r.values[k] == null ? null : Math.round((r.values[k] - ref.measurements[k]) * 10) / 10]));
-      const used = Object.values(diffs).filter((d) => d != null);
-      return { ...r, diffs, score: used.length ? used.reduce((s, d) => s + Math.abs(d), 0) / used.length : Infinity };
-    });
-    const best = scored.reduce((a, b) => (b.score < a.score ? b : a));
+    const { keys, rows, best } = compareSizes(table, ref.measurements);
+    if (!best) { out.innerHTML = '<p class="hint warn pad">기준 옷과 겹치는 실측값이 없어요. 같은 종류의 옷을 기준으로 골라보세요.</p>'; return; }
     const diffCell = (d) => (d == null ? '-' : `<span class="${d > 0 ? 'plus' : d < 0 ? 'minus' : ''}">${d > 0 ? '+' : ''}${d}</span>`);
 
     out.innerHTML = `
       <section class="panel">
         <h3>추천 사이즈: <span class="accent">${esc(best.size)}</span></h3>
-        <p class="hint">기준 옷과 항목별 평균 차이 ${best.score.toFixed(1)}cm${safeFit(ref.fit) && ref.fit !== 'good' ? ` · 기준 옷 착용감이 '${FIT[safeFit(ref.fit)]}'이었으니 감안하세요` : ''}</p>
+        <p class="hint">${best.count}개 항목의 평균 차이 ${best.score.toFixed(1)}${unitFor(keys)}${safeFit(ref.fit) && ref.fit !== 'good' ? ` · 기준 옷 착용감이 '${FIT[safeFit(ref.fit)]}'이었으니 감안하세요` : ''}</p>
         <div class="table-wrap"><table class="size-table">
-          <thead><tr><th>사이즈</th>${keys.map((k) => `<th>${MEASURES[k].label}</th>`).join('')}<th>평균차</th></tr></thead>
+          <thead><tr><th>사이즈</th>${keys.map((k) => `<th>${esc(mlabel(k))}</th>`).join('')}<th>평균차</th></tr></thead>
           <tbody>
             <tr class="ref"><td>내 옷 ${esc(ref.size)}</td>${keys.map((k) => `<td>${fmt(ref.measurements[k])}</td>`).join('')}<td></td></tr>
-            ${scored.map((r) => `<tr class="${r === best ? 'hl' : ''}"><td>${esc(r.size)}</td>${keys.map((k) =>
-              `<td>${fmt(r.values[k])}<small>${diffCell(r.diffs[k])}</small></td>`).join('')}<td>${isFinite(r.score) ? r.score.toFixed(1) : '-'}</td></tr>`).join('')}
+            ${rows.map((r) => `<tr class="${r === best ? 'hl' : ''}"><td>${esc(r.size)}</td>${keys.map((k) =>
+              `<td>${fmt(r.values[k])}<small>${diffCell(r.diffs[k])}</small></td>`).join('')}<td>${r.score?.toFixed(1) ?? '-'}</td></tr>`).join('')}
           </tbody>
         </table></div>
-        <p class="hint">+는 내 옷보다 큼, −는 작음 (cm)</p>
+        <p class="hint">+는 내 옷보다 큼, −는 작음${unitFor(keys) ? ` (${unitFor(keys)})` : ''}</p>
       </section>`;
   };
 
@@ -490,7 +508,7 @@ async function renderCompare(params) {
     imageTable = table;
     paste.value = '';
     draw();
-  });
+  }, () => items.find((it) => it.id === refSel.value)?.category);
   draw();
 }
 
@@ -504,7 +522,7 @@ async function renderSettings() {
   view.innerHTML = `
     <section class="panel">
       <h3>캡처 읽기 (AI)</h3>
-      <p class="hint">사이즈표 캡처를 읽으려면 접근 비밀번호가 필요해요. 이 기기에만 저장돼요. 한 번 읽을 때 수십 원 정도 들고, 하루 20회까지 쓸 수 있어요.</p>
+      <p class="hint">캡처 이미지와 품번은 Cloudflare Worker를 통해 Claude로 전송돼요. 접근 비밀번호는 이 기기에만 저장돼요.</p>
       <form class="token-form" autocomplete="off">
         <input type="password" name="token" placeholder="접근 비밀번호" maxlength="200" autocomplete="off">
         <div class="actions">
@@ -540,7 +558,7 @@ async function renderSettings() {
     setAccessToken(token);
     tokenForm.elements.token.value = '';
     tokenStatus.textContent = '저장됨';
-    toast('저장했어요.');
+    toast('접근 비밀번호를 저장했어요.');
   });
   tokenForm.querySelector('[data-act=clear-token]').addEventListener('click', () => {
     setAccessToken('');
