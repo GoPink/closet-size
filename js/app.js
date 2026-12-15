@@ -1,0 +1,482 @@
+import * as db from './db.js';
+import { MEASURES, CATEGORIES, BRANDS, FIT, COLORS, measureKeysFor } from './measures.js';
+import { parseSizeTable } from './sizeParser.js';
+
+const view = document.getElementById('view');
+const titleEl = document.getElementById('page-title');
+
+// ---------- 유틸 ----------
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => (n == null || n === '' ? '-' : Number(n).toString());
+const num = (v) => (v === '' || v == null || isNaN(Number(v)) ? null : Number(v));
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => (el.hidden = true), 2200);
+}
+
+function setTitle(text, tab) {
+  titleEl.textContent = text;
+  document.title = `${text} · 내 옷장`;
+  document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
+}
+
+function resizeImage(file, max = 640) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = reject;
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+function sizeTableHTML(table, { highlight, keys } = {}) {
+  const cols = keys ?? table.keys;
+  return `
+    <div class="table-wrap"><table class="size-table">
+      <thead><tr><th>사이즈</th>${cols.map((k) => `<th>${esc(MEASURES[k]?.label ?? k)}</th>`).join('')}</tr></thead>
+      <tbody>${table.rows.map((r) => `
+        <tr class="${r.size === highlight ? 'hl' : ''}"><td>${esc(r.size)}</td>${cols.map((k) => `<td>${fmt(r.values[k])}</td>`).join('')}</tr>`).join('')}
+      </tbody>
+    </table></div>`;
+}
+
+// ---------- 옷장 목록 ----------
+const listState = { q: '', category: 'all' };
+
+async function renderList() {
+  setTitle('내 옷장', 'list');
+  const items = await db.getAll();
+  if (!items.length) {
+    view.innerHTML = `
+      <div class="empty">
+        <p>아직 등록한 옷이 없어요.</p>
+        <a class="btn primary" href="#/new">첫 옷 등록하기</a>
+      </div>`;
+    return;
+  }
+
+  const counts = items.reduce((acc, it) => ((acc[it.category] = (acc[it.category] ?? 0) + 1), acc), {});
+  view.innerHTML = `
+    <input class="search" type="search" placeholder="브랜드, 품번, 이름, 색상 검색" value="${esc(listState.q)}">
+    <div class="chips">
+      <button class="chip ${listState.category === 'all' ? 'on' : ''}" data-cat="all">전체 ${items.length}</button>
+      ${Object.entries(CATEGORIES).filter(([k]) => counts[k]).map(([k, c]) =>
+        `<button class="chip ${listState.category === k ? 'on' : ''}" data-cat="${k}">${c.label} ${counts[k]}</button>`).join('')}
+    </div>
+    <ul class="cards"></ul>`;
+
+  const ul = view.querySelector('.cards');
+  const draw = () => {
+    const q = listState.q.trim().toLowerCase();
+    const shown = items.filter((it) =>
+      (listState.category === 'all' || it.category === listState.category) &&
+      (!q || [it.brand, it.code, it.name, it.color, it.size].join(' ').toLowerCase().includes(q)));
+    ul.innerHTML = shown.length ? shown.map(cardHTML).join('') : '<li class="muted pad">검색 결과가 없어요.</li>';
+  };
+  draw();
+
+  view.querySelector('.search').addEventListener('input', (e) => { listState.q = e.target.value; draw(); });
+  view.querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => {
+    listState.category = b.dataset.cat;
+    view.querySelectorAll('.chip').forEach((x) => x.classList.toggle('on', x === b));
+    draw();
+  }));
+}
+
+function cardHTML(it) {
+  const keys = measureKeysFor(it.category, it.measurements).filter((k) => it.measurements?.[k] != null).slice(0, 4);
+  return `
+    <li><a class="card" href="#/item/${it.id}">
+      <div class="thumb">${it.photo ? `<img src="${it.photo}" alt="">` : `<span>${esc(CATEGORIES[it.category]?.label ?? '')}</span>`}</div>
+      <div class="info">
+        <div class="brand">${esc(it.brand)} <span class="muted">${esc(it.code)}</span></div>
+        <div class="name">${esc(it.name || CATEGORIES[it.category]?.label)}</div>
+        <div class="meta">
+          <b>${esc(it.size)}</b>${it.color ? ` · ${esc(it.color)}` : ''}
+          ${it.fit ? `<span class="fit fit-${it.fit}">${FIT[it.fit]}</span>` : ''}
+        </div>
+        <div class="measures">${keys.map((k) => `${MEASURES[k].label} ${fmt(it.measurements[k])}`).join(' · ')}</div>
+      </div>
+    </a></li>`;
+}
+
+// ---------- 상세 ----------
+async function renderDetail(id) {
+  const it = await db.get(id);
+  if (!it) { location.hash = '#/'; return; }
+  setTitle(it.name || it.code || '옷 정보', 'list');
+  const keys = measureKeysFor(it.category, it.measurements);
+
+  view.innerHTML = `
+    ${it.photo ? `<img class="hero" src="${it.photo}" alt="">` : ''}
+    <section class="panel">
+      <div class="brand">${esc(it.brand)} · ${esc(CATEGORIES[it.category]?.label)}</div>
+      <h2>${esc(it.name || it.code)}</h2>
+      <dl class="kv">
+        <dt>품번</dt><dd>${esc(it.code) || '-'}</dd>
+        <dt>사이즈</dt><dd><b>${esc(it.size)}</b></dd>
+        <dt>색상</dt><dd>${esc(it.color) || '-'}</dd>
+        <dt>착용감</dt><dd>${it.fit ? `<span class="fit fit-${it.fit}">${FIT[it.fit]}</span>` : '-'}</dd>
+        ${it.purchasedAt ? `<dt>구매일</dt><dd>${esc(it.purchasedAt)}</dd>` : ''}
+        ${it.price ? `<dt>가격</dt><dd>${Number(it.price).toLocaleString()}원</dd>` : ''}
+        ${it.url ? `<dt>상품 링크</dt><dd><a href="${esc(it.url)}" target="_blank" rel="noopener">공식 페이지 열기</a></dd>` : ''}
+      </dl>
+      ${it.memo ? `<p class="memo">${esc(it.memo)}</p>` : ''}
+    </section>
+
+    <section class="panel">
+      <h3>내 사이즈 실측 (cm)</h3>
+      <div class="measure-grid">
+        ${keys.map((k) => `<div><span>${MEASURES[k].label}</span><b>${fmt(it.measurements?.[k])}</b></div>`).join('')}
+      </div>
+    </section>
+
+    ${it.sizeTable?.rows?.length ? `
+      <section class="panel">
+        <h3>전체 사이즈표</h3>
+        ${sizeTableHTML(it.sizeTable, { highlight: it.size })}
+      </section>` : ''}
+
+    <div class="actions">
+      <a class="btn" href="#/compare?ref=${it.id}">이 옷 기준으로 비교</a>
+      <a class="btn primary" href="#/edit/${it.id}">수정</a>
+      <button class="btn danger" id="del">삭제</button>
+    </div>`;
+
+  view.querySelector('#del').addEventListener('click', async () => {
+    if (!confirm('이 옷을 삭제할까요?')) return;
+    await db.remove(it.id);
+    toast('삭제했어요.');
+    location.hash = '#/';
+  });
+}
+
+// ---------- 등록 / 수정 ----------
+async function renderForm(id) {
+  const existing = id ? await db.get(id) : null;
+  const it = existing ?? { category: 'top', measurements: {}, brand: BRANDS[0] };
+  setTitle(existing ? '옷 정보 수정' : '옷 등록', existing ? 'list' : 'new');
+
+  let sizeTable = it.sizeTable ?? null;
+  let photo = it.photo ?? null;
+  const brandIsCustom = it.brand && !BRANDS.includes(it.brand);
+
+  view.innerHTML = `
+    <form class="form" autocomplete="off">
+      <section class="panel">
+        <h3>기본 정보</h3>
+        <label>브랜드
+          <select name="brandSel">
+            ${BRANDS.map((b) => `<option ${it.brand === b ? 'selected' : ''}>${b}</option>`).join('')}
+            <option value="__custom" ${brandIsCustom ? 'selected' : ''}>직접 입력</option>
+          </select>
+        </label>
+        <label class="brand-custom" ${brandIsCustom ? '' : 'hidden'}>브랜드 이름
+          <input name="brandCustom" value="${brandIsCustom ? esc(it.brand) : ''}">
+        </label>
+        <div class="row2">
+          <label>품번 <input name="code" value="${esc(it.code)}" placeholder="예: MYKT7102" autocapitalize="characters"></label>
+          <label>사이즈 <input name="size" value="${esc(it.size)}" placeholder="예: 100, L" required></label>
+        </div>
+        <label>상품명 (선택) <input name="name" value="${esc(it.name)}" placeholder="예: 울 블렌드 니트"></label>
+        <div class="row2">
+          <label>종류
+            <select name="category">
+              ${Object.entries(CATEGORIES).map(([k, c]) => `<option value="${k}" ${it.category === k ? 'selected' : ''}>${c.label}</option>`).join('')}
+            </select>
+          </label>
+          <label>색상
+            <input name="color" value="${esc(it.color)}" list="colors" placeholder="예: 네이비">
+            <datalist id="colors">${COLORS.map((c) => `<option value="${c}">`).join('')}</datalist>
+          </label>
+        </div>
+        <label>공식 상품 링크 (선택) <input name="url" type="url" value="${esc(it.url)}" placeholder="https://"></label>
+      </section>
+
+      <section class="panel">
+        <h3>사이즈표 붙여넣기</h3>
+        <p class="hint">공식 상품 페이지의 <b>실측 사이즈표</b>를 길게 눌러 복사한 뒤 붙여넣으세요. 내 사이즈 줄을 고르면 아래 수치가 자동으로 채워져요.</p>
+        <textarea name="paste" rows="4" placeholder="사이즈  총장  어깨너비  가슴단면  소매길이&#10;95  67  47  55  58&#10;100  69  49  57  59.5"></textarea>
+        <div class="parse-result"></div>
+      </section>
+
+      <section class="panel">
+        <h3>내 사이즈 실측 (cm)</h3>
+        <div class="measure-inputs"></div>
+      </section>
+
+      <section class="panel">
+        <h3>착용감 · 기록</h3>
+        <div class="seg" role="radiogroup">
+          ${Object.entries(FIT).map(([k, label]) => `
+            <label><input type="radio" name="fit" value="${k}" ${it.fit === k ? 'checked' : ''}><span>${label}</span></label>`).join('')}
+        </div>
+        <div class="row2">
+          <label>구매일 <input name="purchasedAt" type="date" value="${esc(it.purchasedAt)}"></label>
+          <label>가격 (원) <input name="price" type="number" inputmode="numeric" value="${esc(it.price)}"></label>
+        </div>
+        <label>메모 <textarea name="memo" rows="2" placeholder="예: 어깨가 살짝 커서 한 치수 작게 사도 될 듯">${esc(it.memo)}</textarea></label>
+        <label>사진 (선택) <input name="photo" type="file" accept="image/*"></label>
+        <div class="photo-preview">${photo ? `<img src="${photo}" alt=""><button type="button" class="link" data-act="rm-photo">사진 지우기</button>` : ''}</div>
+      </section>
+
+      <div class="actions sticky">
+        <button type="button" class="btn" data-act="cancel">취소</button>
+        <button type="submit" class="btn primary">저장</button>
+      </div>
+    </form>`;
+
+  const form = view.querySelector('form');
+  const f = form.elements;
+  const measureBox = form.querySelector('.measure-inputs');
+  const parseBox = form.querySelector('.parse-result');
+
+  const readMeasures = () => Object.fromEntries(
+    [...measureBox.querySelectorAll('input')].map((i) => [i.name.slice(2), num(i.value)]).filter(([, v]) => v != null));
+
+  const drawMeasures = (values) => {
+    const keys = measureKeysFor(f.category.value, values);
+    measureBox.innerHTML = keys.map((k) => `
+      <label>${MEASURES[k].label}
+        <input name="m_${k}" type="number" step="0.5" inputmode="decimal" value="${values[k] ?? ''}">
+      </label>`).join('');
+  };
+  drawMeasures(it.measurements ?? {});
+
+  const applyRow = (row) => {
+    f.size.value = row.size;
+    drawMeasures({ ...readMeasures(), ...row.values });
+    parseBox.querySelectorAll('[data-size]').forEach((b) => b.classList.toggle('on', b.dataset.size === row.size));
+  };
+
+  const drawParse = () => {
+    if (!sizeTable) { parseBox.innerHTML = ''; return; }
+    parseBox.innerHTML = `
+      ${sizeTable.halved?.length ? `<p class="hint warn">둘레 값은 단면(÷2)으로 바꿨어요: ${sizeTable.halved.map((k) => MEASURES[k].label).join(', ')}</p>` : ''}
+      <p class="hint">내 사이즈를 고르세요</p>
+      <div class="chips">${sizeTable.rows.map((r) =>
+        `<button type="button" class="chip ${r.size === f.size.value ? 'on' : ''}" data-size="${esc(r.size)}">${esc(r.size)}</button>`).join('')}</div>
+      ${sizeTableHTML(sizeTable, { highlight: f.size.value })}
+      <button type="button" class="link" data-act="clear-table">사이즈표 지우기</button>`;
+    parseBox.querySelectorAll('[data-size]').forEach((b) =>
+      b.addEventListener('click', () => applyRow(sizeTable.rows.find((r) => r.size === b.dataset.size))));
+  };
+  drawParse();
+
+  f.paste.addEventListener('input', () => {
+    const text = f.paste.value;
+    if (!text.trim()) return;
+    const parsed = parseSizeTable(text);
+    if (!parsed) {
+      parseBox.innerHTML = '<p class="hint warn">사이즈표를 읽지 못했어요. 표 전체(항목 이름 포함)를 복사했는지 확인하거나 아래에 직접 입력하세요.</p>';
+      return;
+    }
+    sizeTable = parsed;
+    drawParse();
+    const match = parsed.rows.find((r) => r.size.toLowerCase() === f.size.value.trim().toLowerCase());
+    if (match) applyRow(match);
+    toast(`사이즈 ${parsed.rows.length}개를 읽었어요.`);
+  });
+
+  f.category.addEventListener('change', () => drawMeasures(readMeasures()));
+  f.brandSel.addEventListener('change', () => {
+    form.querySelector('.brand-custom').hidden = f.brandSel.value !== '__custom';
+  });
+  f.photo.addEventListener('change', async () => {
+    const file = f.photo.files[0];
+    if (!file) return;
+    photo = await resizeImage(file);
+    form.querySelector('.photo-preview').innerHTML = `<img src="${photo}" alt="">`;
+  });
+  form.addEventListener('click', (e) => {
+    const act = e.target.dataset?.act;
+    if (act === 'cancel') history.back();
+    if (act === 'rm-photo') { photo = null; form.querySelector('.photo-preview').innerHTML = ''; }
+    if (act === 'clear-table') { sizeTable = null; f.paste.value = ''; drawParse(); }
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const brand = f.brandSel.value === '__custom' ? f.brandCustom.value.trim() : f.brandSel.value;
+    if (!brand) { toast('브랜드를 입력하세요.'); return; }
+    const saved = await db.save({
+      ...it,
+      brand,
+      code: f.code.value.trim().toUpperCase(),
+      size: f.size.value.trim(),
+      name: f.name.value.trim(),
+      category: f.category.value,
+      color: f.color.value.trim(),
+      url: f.url.value.trim(),
+      measurements: readMeasures(),
+      sizeTable,
+      fit: f.fit.value || null,
+      purchasedAt: f.purchasedAt.value,
+      price: num(f.price.value),
+      memo: f.memo.value.trim(),
+      photo,
+    });
+    toast('저장했어요.');
+    location.hash = `#/item/${saved.id}`;
+  });
+}
+
+// ---------- 사이즈 비교 ----------
+async function renderCompare(params) {
+  setTitle('사이즈 비교', 'compare');
+  const items = (await db.getAll()).filter((it) => Object.keys(it.measurements ?? {}).length);
+  if (!items.length) {
+    view.innerHTML = '<div class="empty"><p>비교하려면 먼저 실측 수치가 있는 옷을 등록하세요.</p><a class="btn primary" href="#/new">옷 등록</a></div>';
+    return;
+  }
+  const preferred = items.find((it) => it.id === params.get('ref')) ?? items.find((it) => it.fit === 'good') ?? items[0];
+
+  view.innerHTML = `
+    <section class="panel">
+      <p class="hint">사려는 옷의 사이즈표를 붙여넣으면, 기준으로 고른 내 옷과 사이즈별 차이를 보여주고 가장 가까운 사이즈를 추천해요.</p>
+      <label>기준 옷 (내 옷장)
+        <select name="ref">
+          ${Object.entries(CATEGORIES).map(([ck, c]) => {
+            const group = items.filter((it) => it.category === ck);
+            return group.length ? `<optgroup label="${c.label}">${group.map((it) =>
+              `<option value="${it.id}" ${it.id === preferred.id ? 'selected' : ''}>${esc(it.brand)} ${esc(it.name || it.code)} (${esc(it.size)})${it.fit ? ' · ' + FIT[it.fit] : ''}</option>`).join('')}</optgroup>` : '';
+          }).join('')}
+        </select>
+      </label>
+      <label>사려는 옷의 사이즈표
+        <textarea name="paste" rows="5" placeholder="공식 페이지의 실측 사이즈표를 복사해서 붙여넣으세요"></textarea>
+      </label>
+    </section>
+    <section class="result"></section>`;
+
+  const refSel = view.querySelector('[name=ref]');
+  const paste = view.querySelector('[name=paste]');
+  const out = view.querySelector('.result');
+
+  const draw = () => {
+    const ref = items.find((it) => it.id === refSel.value);
+    const table = parseSizeTable(paste.value);
+    if (!paste.value.trim()) {
+      out.innerHTML = `<section class="panel"><h3>기준: ${esc(ref.name || ref.code)} (${esc(ref.size)})</h3>
+        <div class="measure-grid">${measureKeysFor(ref.category, ref.measurements).map((k) =>
+          `<div><span>${MEASURES[k].label}</span><b>${fmt(ref.measurements[k])}</b></div>`).join('')}</div></section>`;
+      return;
+    }
+    if (!table) { out.innerHTML = '<p class="hint warn pad">사이즈표를 읽지 못했어요. 항목 이름(총장, 가슴단면 등)까지 같이 복사해 주세요.</p>'; return; }
+
+    const keys = table.keys.filter((k) => ref.measurements[k] != null);
+    if (!keys.length) { out.innerHTML = '<p class="hint warn pad">기준 옷과 겹치는 측정 항목이 없어요. 같은 종류의 옷을 기준으로 골라보세요.</p>'; return; }
+
+    const scored = table.rows.map((r) => {
+      const diffs = Object.fromEntries(keys.map((k) => [k, r.values[k] == null ? null : Math.round((r.values[k] - ref.measurements[k]) * 10) / 10]));
+      const used = Object.values(diffs).filter((d) => d != null);
+      return { ...r, diffs, score: used.length ? used.reduce((s, d) => s + Math.abs(d), 0) / used.length : Infinity };
+    });
+    const best = scored.reduce((a, b) => (b.score < a.score ? b : a));
+    const diffCell = (d) => (d == null ? '-' : `<span class="${d > 0 ? 'plus' : d < 0 ? 'minus' : ''}">${d > 0 ? '+' : ''}${d}</span>`);
+
+    out.innerHTML = `
+      <section class="panel">
+        <h3>추천 사이즈: <span class="accent">${esc(best.size)}</span></h3>
+        <p class="hint">기준 옷과 항목별 평균 차이 ${best.score.toFixed(1)}cm${ref.fit && ref.fit !== 'good' ? ` · 기준 옷 착용감이 '${FIT[ref.fit]}'이었으니 감안하세요` : ''}</p>
+        <div class="table-wrap"><table class="size-table">
+          <thead><tr><th>사이즈</th>${keys.map((k) => `<th>${MEASURES[k].label}</th>`).join('')}<th>평균차</th></tr></thead>
+          <tbody>
+            <tr class="ref"><td>내 옷 ${esc(ref.size)}</td>${keys.map((k) => `<td>${fmt(ref.measurements[k])}</td>`).join('')}<td></td></tr>
+            ${scored.map((r) => `<tr class="${r === best ? 'hl' : ''}"><td>${esc(r.size)}</td>${keys.map((k) =>
+              `<td>${fmt(r.values[k])}<small>${diffCell(r.diffs[k])}</small></td>`).join('')}<td>${isFinite(r.score) ? r.score.toFixed(1) : '-'}</td></tr>`).join('')}
+          </tbody>
+        </table></div>
+        <p class="hint">+는 내 옷보다 큼, −는 작음 (cm)</p>
+      </section>`;
+  };
+
+  refSel.addEventListener('change', draw);
+  paste.addEventListener('input', draw);
+  draw();
+}
+
+// ---------- 설정 ----------
+async function renderSettings() {
+  setTitle('설정', 'settings');
+  const items = await db.getAll();
+  const persisted = await navigator.storage?.persisted?.();
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+  view.innerHTML = `
+    <section class="panel">
+      <h3>백업</h3>
+      <p class="hint">데이터는 이 기기 안에만 저장돼요. 기기를 바꾸거나 앱을 지우기 전에 백업 파일을 저장하세요. (등록된 옷 ${items.length}벌)</p>
+      <div class="actions">
+        <button class="btn" id="export">백업 파일 저장</button>
+        <label class="btn">백업 불러오기<input type="file" accept="application/json,.json" id="import" hidden></label>
+      </div>
+      <p class="hint">저장 공간 보호: ${persisted ? '켜짐' : '꺼짐 (홈 화면에 설치하면 보통 켜져요)'}</p>
+    </section>
+    <section class="panel">
+      <h3>홈 화면에 설치</h3>
+      <p class="hint">${isIOS
+        ? 'Safari 하단의 공유 버튼 → "홈 화면에 추가"를 누르세요.'
+        : '브라우저 메뉴(⋮) → "앱 설치" 또는 "홈 화면에 추가"를 누르세요.'}</p>
+    </section>`;
+
+  view.querySelector('#export').addEventListener('click', async () => {
+    const blob = new Blob([await db.exportJSON()], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `closet-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  view.querySelector('#import').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const n = await db.importJSON(await file.text());
+      toast(`${n}벌을 불러왔어요.`);
+      renderSettings();
+    } catch (err) {
+      toast(`불러오기 실패: ${err.message}`);
+    }
+  });
+}
+
+// ---------- 라우터 ----------
+async function route() {
+  const [path, query = ''] = location.hash.slice(1).split('?');
+  const params = new URLSearchParams(query);
+  const parts = (path || '/').split('/').filter(Boolean);
+  window.scrollTo(0, 0);
+  try {
+    if (!parts.length) await renderList();
+    else if (parts[0] === 'new') await renderForm();
+    else if (parts[0] === 'edit') await renderForm(parts[1]);
+    else if (parts[0] === 'item') await renderDetail(parts[1]);
+    else if (parts[0] === 'compare') await renderCompare(params);
+    else if (parts[0] === 'settings') await renderSettings();
+    else location.hash = '#/';
+  } catch (err) {
+    console.error(err);
+    view.innerHTML = `<p class="hint warn pad">오류가 났어요: ${esc(err.message)}</p>`;
+  }
+}
+
+window.addEventListener('hashchange', route);
+route();
+db.requestPersist();
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

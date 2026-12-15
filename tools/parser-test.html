@@ -1,0 +1,18 @@
+<!DOCTYPE html><meta charset="utf-8"><title>parser test</title><pre id="out"></pre>
+<script type="module">
+import { parseSizeTable } from '../js/sizeParser.js';
+const cases = {
+  '행·탭': 'cm\t총장\t어깨너비\t가슴단면\t소매길이\n95\t67\t47\t55\t58\n100\t69\t49\t57\t59.5\n105\t71\t51\t59\t61',
+  '행·한칸씩 줄바꿈': '사이즈\n총장\n어깨너비\n가슴단면\n소매길이\nS\n68\n47\n55\n58\nM\n70\n48\n57\n59',
+  '열(스파오형)': '구분 S M L XL\n총장 66 68 70 72\n어깨 너비 45 46.5 48 49.5\n가슴 단면 52 54.5 57 59.5\n소매 길이 60 61 62 63',
+  '하의·둘레': 'SIZE 허리둘레 엉덩이둘레 허벅지단면 밑위 밑단단면 총장\n28 74 96 30 27 18 100\n30 79 101 31.5 28 19 102',
+  '빈칸 -': '사이즈 총장 가슴단면 소매길이\nFREE 70 - 60\nL 72 60 61',
+  '설명문 섞임': '상품 정보 품번 MYKT7102 소재 울 50%\n실측 사이즈 (cm)\n사이즈 총장 어깨너비 가슴단면 소매길이\n100 69cm 49cm 57cm 59.5cm\n105 71cm 51cm 59cm 61cm\n측정 방법에 따라 1~3cm 오차',
+  '실패해야 함': '좋은 옷입니다 가슴이 넉넉해요',
+};
+const out = Object.entries(cases).map(([n, t]) => {
+  const r = parseSizeTable(t);
+  return `## ${n}\n` + (r ? `${r.orientation} keys=${r.keys.join(',')} halved=${r.halved.join(',')}\n` + r.rows.map(x => `  ${x.size}: ${JSON.stringify(x.values)}`).join('\n') : 'null');
+}).join('\n');
+document.getElementById('out').textContent = out;
+</script>

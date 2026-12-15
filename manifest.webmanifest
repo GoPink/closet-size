@@ -1,0 +1,15 @@
+{
+  "name": "내 옷장 사이즈",
+  "short_name": "내 옷장",
+  "description": "구매한 옷의 실측 사이즈를 저장하고 비슷한 옷을 살 때 비교합니다.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f5f4",
+  "theme_color": "#1f2937",
+  "lang": "ko",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

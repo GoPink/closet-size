@@ -1,0 +1,9 @@
+<!DOCTYPE html><meta charset="utf-8"><style>body{margin:0}iframe{border:0;width:390px;height:844px}</style>
+<iframe id="f"></iframe>
+<script>
+// 스크린샷용: ?h=#/경로 를 열고 렌더링이 끝날 때까지 바쁘게 대기 (헤드리스 가상시간 대응)
+const f = document.getElementById('f');
+f.src = '../index.html' + decodeURIComponent(location.search.slice(3));
+let n = 0;
+(function tick() { const v = f.contentDocument?.getElementById("view"); if (n++ < 3000 && !(v && v.children.length)) setTimeout(tick, 20); })();
+</script>
