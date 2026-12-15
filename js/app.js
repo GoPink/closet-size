@@ -226,10 +226,7 @@ async function renderForm(id) {
         <label class="brand-custom" ${brandIsCustom ? '' : 'hidden'}>브랜드 이름
           <input name="brandCustom" maxlength="2048" value="${brandIsCustom ? esc(it.brand) : ''}">
         </label>
-        <div class="row2">
-          <label>품번 <input name="code" maxlength="2048" value="${esc(it.code)}" placeholder="예: MYKT7102" autocapitalize="characters"></label>
-          <label>사이즈 <input name="size" maxlength="2048" value="${esc(it.size)}" placeholder="예: 100, L" required></label>
-        </div>
+        <label>품번 <input name="code" maxlength="2048" value="${esc(it.code)}" placeholder="예: MYKT7102" autocapitalize="characters"></label>
         <div class="capture">
           <button type="button" class="btn" data-act="identify">🔍 품번으로 조회</button>
           <span class="hint identify-status"></span>
@@ -252,7 +249,7 @@ async function renderForm(id) {
 
       <section class="panel">
         <h3>사이즈표 가져오기</h3>
-        <p class="hint">상품 페이지의 <b>실측 사이즈표</b>를 캡처해서 올리거나, 표를 복사해 붙여넣으세요. 내 사이즈를 고르면 아래 수치가 채워져요. 둘 다 어려우면 아래에 직접 입력하세요.</p>
+        <p class="hint">상품 페이지의 <b>실측 사이즈표</b>를 캡처해서 올리거나, 표를 복사해 붙여넣으세요. 내 사이즈를 고르면 아래에 사이즈와 수치가 채워져요. 둘 다 어려우면 아래에 직접 입력하세요.</p>
         ${captureButtonHTML()}
         <textarea name="paste" rows="3" placeholder="또는 여기에 붙여넣기&#10;사이즈  총장  어깨너비  가슴단면  소매길이&#10;100  69  49  57  59.5"></textarea>
         <div class="parse-result"></div>
@@ -260,6 +257,8 @@ async function renderForm(id) {
 
       <section class="panel">
         <h3>내 사이즈 실측 <small class="muted">단위 cm</small></h3>
+        <label>사이즈 <input name="size" maxlength="2048" value="${esc(it.size)}" placeholder="예: 100, L" required></label>
+        <p class="hint">위 사이즈표에서 사이즈를 고르면 사이즈와 수치가 함께 채워져요.</p>
         <div class="measure-inputs"></div>
       </section>
 
