@@ -153,25 +153,32 @@ const REPORT_TOOL = {
 };
 
 const IDENTIFY_SYSTEM = `You find a clothing product from its brand and product code (품번) for a personal wardrobe app.
-Search the web once or twice, using the product code. Read only the search results; do not guess.
-Then call report_product once.
+Steps:
+1. Fetch the Musinsa search URL given in the message with web_fetch. Musinsa's own search finds products by code,
+   so a listed product whose brand matches the given brand counts as the exact product, even if the code is not shown.
+   If several products of that brand are listed, use the one whose name or URL best matches; if unclear, report found=false.
+2. Only if that page lists no product of the brand, search the web once with the product code.
+Read only fetched or searched content; do not guess. Then call report_product once.
 
 category must be one of:
 tee_long=긴팔 티셔츠/맨투맨/후드티, tee_short=반팔 티셔츠, knit=니트/스웨터, shirt=셔츠/블라우스, cardigan=가디건,
 coat=코트, slacks=슬랙스/트라우저/면바지, jeans=청바지/데님 팬츠, sneakers=운동화/스니커즈,
 dress_shoes=구두/로퍼/부츠, etc=anything else (자켓, 패딩, 반바지, 원피스, 가방 등).
 
-If no result shows the exact product code, set found=false, productName="", category="etc".
+If nothing matches, set found=false, productName="", category="etc".
 Write productName as the shop shows it, without the brand name and without color counts like "- 5color".`;
 
 export async function identify(env, brand, code) {
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY.trim(), timeout: 80000, maxRetries: 0 });
   const domains = BRAND_DOMAINS[brand];
   const tools = [
-    { type: 'web_search_20260318', name: 'web_search', max_uses: 2, ...(domains ? { allowed_domains: domains } : {}) },
+    // 무신사는 robots.txt에서 Claude-User를 허용한다. 검색 결과 페이지는 서버에서 그려져 상품 목록이 텍스트로 온다.
+    { type: 'web_fetch_20260318', name: 'web_fetch', max_uses: 1, allowed_domains: ['musinsa.com'], max_content_tokens: 6000 },
+    { type: 'web_search_20260318', name: 'web_search', max_uses: 1, ...(domains ? { allowed_domains: domains } : {}) },
     REPORT_TOOL,
   ];
-  const messages = [{ role: 'user', content: `브랜드: ${brand}\n품번: ${code}` }];
+  const searchUrl = `https://www.musinsa.com/search/goods?keyword=${encodeURIComponent(code)}`;
+  const messages = [{ role: 'user', content: `브랜드: ${brand}\n품번: ${code}\n무신사 검색: ${searchUrl}` }];
   let container;
   for (let turn = 0; turn < 3; turn++) {
     const message = await client.beta.messages.create({

@@ -8,7 +8,7 @@
 - 옷 데이터는 기기 IndexedDB에만 있다. 서버는 캡처를 Claude에 보내고, Durable Object에는 날짜와 사용 횟수만 기록한다.
 - `worker/`: 서버 (Cloudflare Worker, https://closet-lookup.closet-lookup.workers.dev), Claude API(`claude-opus-5-5`).
   - `POST /extract`: 캡처 1~3장(한 사이즈표를 나눠 찍은 것)과 분류 힌트를 받아 구조화된 출력으로 실측 사이즈표를 읽는다. 하루 한도 `DAILY_LIMIT`.
-  - `POST /identify`: 브랜드와 품번으로 웹 검색(검색만, 페이지 가져오기 없음)을 해서 상품명과 분류를 찾는다. 하루 한도 `IDENTIFY_LIMIT`.
+  - `POST /identify`: 브랜드와 품번으로 상품명과 분류를 찾는다. Claude `web_fetch`로 무신사 검색 결과 페이지(`musinsa.com/search/goods?keyword=품번`, 서버 렌더링, robots.txt가 Claude-User 허용)를 먼저 읽고, 없으면 웹 검색 1회. 1회 약 110원. 하루 한도 `IDENTIFY_LIMIT`.
   - 접근 비밀번호(`ACCESS_TOKEN`), 한국 시간 기준 하루 한도, 허용 출처(`ALLOWED_ORIGINS`)로 보호한다. 비밀번호는 기기 브라우저의 localStorage(`closet.accessToken`)에 저장한다.
   - 측정 항목이나 분류를 바꾸면 `worker/src/claude.js`의 `MEASURE_KEYS`, `CATEGORY_KEYS`, 프롬프트도 함께 바꾼다.
 
