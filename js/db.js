@@ -1,5 +1,7 @@
 // IndexedDB 저장소 (기기 안에만 저장)
 
+import { parseBackup } from './records.js';
+
 const DB_NAME = 'closet';
 const DB_VERSION = 1;
 const STORE = 'items';
@@ -27,9 +29,15 @@ async function tx(mode, fn) {
   const db = await open();
   return new Promise((resolve, reject) => {
     const t = db.transaction(STORE, mode);
-    const result = fn(t.objectStore(STORE));
-    t.oncomplete = () => resolve(result?.result ?? result);
-    t.onerror = () => reject(t.error);
+    let result;
+    t.oncomplete = () => resolve(result instanceof IDBRequest ? result.result : result);
+    t.onabort = () => reject(t.error ?? new Error('저장 작업을 완료하지 못했습니다.'));
+    try {
+      result = fn(t.objectStore(STORE));
+    } catch (err) {
+      t.abort();
+      reject(err);
+    }
   });
 }
 
@@ -52,12 +60,18 @@ export async function exportJSON() {
   return JSON.stringify({ app: 'closet', version: 1, exportedAt: new Date().toISOString(), items: await getAll() });
 }
 
-/** 백업 파일을 불러온다. 같은 id는 덮어쓴다. 불러온 개수를 반환. */
-export async function importJSON(text) {
-  const data = JSON.parse(text);
-  const items = Array.isArray(data) ? data : data.items;
-  if (!Array.isArray(items)) throw new Error('백업 파일 형식이 아닙니다.');
-  await tx('readwrite', (s) => items.forEach((it) => it.id && s.put(it)));
+/** 검증된 백업을 한 트랜잭션에 저장한다. 승인된 ID만 덮어쓴다. */
+export async function importJSON(text, confirmOverwrite) {
+  const items = parseBackup(text);
+  const existingIds = new Set((await getAll()).map((item) => item.id));
+  const overwriteIds = new Set(items.filter((item) => existingIds.has(item.id)).map((item) => item.id));
+  if (overwriteIds.size && !confirmOverwrite?.(overwriteIds.size)) return null;
+  await tx('readwrite', (s) => {
+    for (const item of items) {
+      if (overwriteIds.has(item.id)) s.put(item);
+      else s.add(item);
+    }
+  });
   return items.length;
 }
 

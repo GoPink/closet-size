@@ -1,6 +1,7 @@
 import * as db from './db.js';
 import { MEASURES, CATEGORIES, BRANDS, FIT, COLORS, measureKeysFor } from './measures.js';
 import { parseSizeTable } from './sizeParser.js';
+import { MAX_BACKUP_BYTES, safeFit, safeItemId, safePhoto, safeProductUrl } from './records.js';
 
 const view = document.getElementById('view');
 const titleEl = document.getElementById('page-title');
@@ -9,6 +10,11 @@ const titleEl = document.getElementById('page-title');
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => (n == null || n === '' ? '-' : Number(n).toString());
 const num = (v) => (v === '' || v == null || isNaN(Number(v)) ? null : Number(v));
+const parsedTable = (text) => {
+  if (text.length > 20000) return null;
+  const table = parseSizeTable(text);
+  return table && table.rows.length <= 200 && table.rows.every((row) => row.size.length <= 2048) ? table : null;
+};
 
 function toast(msg) {
   const el = document.getElementById('toast');
@@ -36,7 +42,10 @@ function resizeImage(file, max = 640) {
       URL.revokeObjectURL(img.src);
       resolve(c.toDataURL('image/jpeg', 0.8));
     };
-    img.onerror = reject;
+    img.onerror = () => {
+      URL.revokeObjectURL(img.src);
+      reject(new Error('사진을 읽지 못했습니다.'));
+    };
     img.src = URL.createObjectURL(file);
   });
 }
@@ -67,7 +76,7 @@ async function renderList() {
     return;
   }
 
-  const counts = items.reduce((acc, it) => ((acc[it.category] = (acc[it.category] ?? 0) + 1), acc), {});
+  const counts = items.reduce((acc, it) => ((acc[it.category] = (acc[it.category] ?? 0) + 1), acc), Object.create(null));
   view.innerHTML = `
     <input class="search" type="search" placeholder="브랜드, 품번, 이름, 색상 검색" value="${esc(listState.q)}">
     <div class="chips">
@@ -97,15 +106,18 @@ async function renderList() {
 
 function cardHTML(it) {
   const keys = measureKeysFor(it.category, it.measurements).filter((k) => it.measurements?.[k] != null).slice(0, 4);
+  const id = safeItemId(it.id);
+  const photo = safePhoto(it.photo);
+  const fit = safeFit(it.fit);
   return `
-    <li><a class="card" href="#/item/${it.id}">
-      <div class="thumb">${it.photo ? `<img src="${it.photo}" alt="">` : `<span>${esc(CATEGORIES[it.category]?.label ?? '')}</span>`}</div>
+    <li><a class="card" href="#/item/${id}">
+      <div class="thumb">${photo ? `<img src="${photo}" alt="">` : `<span>${esc(CATEGORIES[it.category]?.label ?? '')}</span>`}</div>
       <div class="info">
         <div class="brand">${esc(it.brand)} <span class="muted">${esc(it.code)}</span></div>
         <div class="name">${esc(it.name || CATEGORIES[it.category]?.label)}</div>
         <div class="meta">
           <b>${esc(it.size)}</b>${it.color ? ` · ${esc(it.color)}` : ''}
-          ${it.fit ? `<span class="fit fit-${it.fit}">${FIT[it.fit]}</span>` : ''}
+          ${fit ? `<span class="fit fit-${fit}">${FIT[fit]}</span>` : ''}
         </div>
         <div class="measures">${keys.map((k) => `${MEASURES[k].label} ${fmt(it.measurements[k])}`).join(' · ')}</div>
       </div>
@@ -118,9 +130,13 @@ async function renderDetail(id) {
   if (!it) { location.hash = '#/'; return; }
   setTitle(it.name || it.code || '옷 정보', 'list');
   const keys = measureKeysFor(it.category, it.measurements);
+  const itemId = safeItemId(it.id);
+  const photo = safePhoto(it.photo);
+  const fit = safeFit(it.fit);
+  const productUrl = safeProductUrl(it.url);
 
   view.innerHTML = `
-    ${it.photo ? `<img class="hero" src="${it.photo}" alt="">` : ''}
+    ${photo ? `<img class="hero" src="${photo}" alt="">` : ''}
     <section class="panel">
       <div class="brand">${esc(it.brand)} · ${esc(CATEGORIES[it.category]?.label)}</div>
       <h2>${esc(it.name || it.code)}</h2>
@@ -128,10 +144,10 @@ async function renderDetail(id) {
         <dt>품번</dt><dd>${esc(it.code) || '-'}</dd>
         <dt>사이즈</dt><dd><b>${esc(it.size)}</b></dd>
         <dt>색상</dt><dd>${esc(it.color) || '-'}</dd>
-        <dt>착용감</dt><dd>${it.fit ? `<span class="fit fit-${it.fit}">${FIT[it.fit]}</span>` : '-'}</dd>
+        <dt>착용감</dt><dd>${fit ? `<span class="fit fit-${fit}">${FIT[fit]}</span>` : '-'}</dd>
         ${it.purchasedAt ? `<dt>구매일</dt><dd>${esc(it.purchasedAt)}</dd>` : ''}
         ${it.price ? `<dt>가격</dt><dd>${Number(it.price).toLocaleString()}원</dd>` : ''}
-        ${it.url ? `<dt>상품 링크</dt><dd><a href="${esc(it.url)}" target="_blank" rel="noopener">공식 페이지 열기</a></dd>` : ''}
+        ${productUrl ? `<dt>상품 링크</dt><dd><a href="${esc(productUrl.href)}" target="_blank" rel="noopener noreferrer">${esc(productUrl.hostname)} 열기</a></dd>` : ''}
       </dl>
       ${it.memo ? `<p class="memo">${esc(it.memo)}</p>` : ''}
     </section>
@@ -150,8 +166,8 @@ async function renderDetail(id) {
       </section>` : ''}
 
     <div class="actions">
-      <a class="btn" href="#/compare?ref=${it.id}">이 옷 기준으로 비교</a>
-      <a class="btn primary" href="#/edit/${it.id}">수정</a>
+      <a class="btn" href="#/compare?ref=${itemId}">이 옷 기준으로 비교</a>
+      <a class="btn primary" href="#/edit/${itemId}">수정</a>
       <button class="btn danger" id="del">삭제</button>
     </div>`;
 
@@ -170,7 +186,7 @@ async function renderForm(id) {
   setTitle(existing ? '옷 정보 수정' : '옷 등록', existing ? 'list' : 'new');
 
   let sizeTable = it.sizeTable ?? null;
-  let photo = it.photo ?? null;
+  let photo = safePhoto(it.photo);
   const brandIsCustom = it.brand && !BRANDS.includes(it.brand);
 
   view.innerHTML = `
@@ -184,13 +200,13 @@ async function renderForm(id) {
           </select>
         </label>
         <label class="brand-custom" ${brandIsCustom ? '' : 'hidden'}>브랜드 이름
-          <input name="brandCustom" value="${brandIsCustom ? esc(it.brand) : ''}">
+          <input name="brandCustom" maxlength="2048" value="${brandIsCustom ? esc(it.brand) : ''}">
         </label>
         <div class="row2">
-          <label>품번 <input name="code" value="${esc(it.code)}" placeholder="예: MYKT7102" autocapitalize="characters"></label>
-          <label>사이즈 <input name="size" value="${esc(it.size)}" placeholder="예: 100, L" required></label>
+          <label>품번 <input name="code" maxlength="2048" value="${esc(it.code)}" placeholder="예: MYKT7102" autocapitalize="characters"></label>
+          <label>사이즈 <input name="size" maxlength="2048" value="${esc(it.size)}" placeholder="예: 100, L" required></label>
         </div>
-        <label>상품명 (선택) <input name="name" value="${esc(it.name)}" placeholder="예: 울 블렌드 니트"></label>
+        <label>상품명 (선택) <input name="name" maxlength="2048" value="${esc(it.name)}" placeholder="예: 울 블렌드 니트"></label>
         <div class="row2">
           <label>종류
             <select name="category">
@@ -198,11 +214,11 @@ async function renderForm(id) {
             </select>
           </label>
           <label>색상
-            <input name="color" value="${esc(it.color)}" list="colors" placeholder="예: 네이비">
+            <input name="color" maxlength="2048" value="${esc(it.color)}" list="colors" placeholder="예: 네이비">
             <datalist id="colors">${COLORS.map((c) => `<option value="${c}">`).join('')}</datalist>
           </label>
         </div>
-        <label>공식 상품 링크 (선택) <input name="url" type="url" value="${esc(it.url)}" placeholder="https://"></label>
+        <label>상품 링크 (선택) <input name="url" type="url" maxlength="2048" value="${esc(it.url)}" placeholder="https://"></label>
       </section>
 
       <section class="panel">
@@ -227,7 +243,7 @@ async function renderForm(id) {
           <label>구매일 <input name="purchasedAt" type="date" value="${esc(it.purchasedAt)}"></label>
           <label>가격 (원) <input name="price" type="number" inputmode="numeric" value="${esc(it.price)}"></label>
         </div>
-        <label>메모 <textarea name="memo" rows="2" placeholder="예: 어깨가 살짝 커서 한 치수 작게 사도 될 듯">${esc(it.memo)}</textarea></label>
+        <label>메모 <textarea name="memo" rows="2" maxlength="10000" placeholder="예: 어깨가 살짝 커서 한 치수 작게 사도 될 듯">${esc(it.memo)}</textarea></label>
         <label>사진 (선택) <input name="photo" type="file" accept="image/*"></label>
         <div class="photo-preview">${photo ? `<img src="${photo}" alt=""><button type="button" class="link" data-act="rm-photo">사진 지우기</button>` : ''}</div>
       </section>
@@ -250,7 +266,7 @@ async function renderForm(id) {
     const keys = measureKeysFor(f.category.value, values);
     measureBox.innerHTML = keys.map((k) => `
       <label>${MEASURES[k].label}
-        <input name="m_${k}" type="number" step="0.5" inputmode="decimal" value="${values[k] ?? ''}">
+        <input name="m_${k}" type="number" step="0.5" inputmode="decimal" value="${Number.isFinite(values[k]) ? values[k] : ''}">
       </label>`).join('');
   };
   drawMeasures(it.measurements ?? {});
@@ -278,7 +294,7 @@ async function renderForm(id) {
   f.paste.addEventListener('input', () => {
     const text = f.paste.value;
     if (!text.trim()) return;
-    const parsed = parseSizeTable(text);
+    const parsed = parsedTable(text);
     if (!parsed) {
       parseBox.innerHTML = '<p class="hint warn">사이즈표를 읽지 못했어요. 표 전체(항목 이름 포함)를 복사했는지 확인하거나 아래에 직접 입력하세요.</p>';
       return;
@@ -297,8 +313,17 @@ async function renderForm(id) {
   f.photo.addEventListener('change', async () => {
     const file = f.photo.files[0];
     if (!file) return;
-    photo = await resizeImage(file);
-    form.querySelector('.photo-preview').innerHTML = `<img src="${photo}" alt="">`;
+    try {
+      const resized = safePhoto(await resizeImage(file));
+      if (!resized) throw new Error('사진을 저장할 수 없습니다.');
+      photo = resized;
+      const preview = new Image();
+      preview.src = photo;
+      preview.alt = '';
+      form.querySelector('.photo-preview').replaceChildren(preview);
+    } catch (err) {
+      toast(err.message);
+    }
   });
   form.addEventListener('click', (e) => {
     const act = e.target.dataset?.act;
@@ -311,6 +336,8 @@ async function renderForm(id) {
     e.preventDefault();
     const brand = f.brandSel.value === '__custom' ? f.brandCustom.value.trim() : f.brandSel.value;
     if (!brand) { toast('브랜드를 입력하세요.'); return; }
+    const url = f.url.value.trim();
+    if (url && !safeProductUrl(url)) { toast('HTTPS 상품 링크를 입력하세요.'); return; }
     const saved = await db.save({
       ...it,
       brand,
@@ -319,7 +346,7 @@ async function renderForm(id) {
       name: f.name.value.trim(),
       category: f.category.value,
       color: f.color.value.trim(),
-      url: f.url.value.trim(),
+      url,
       measurements: readMeasures(),
       sizeTable,
       fit: f.fit.value || null,
@@ -336,7 +363,7 @@ async function renderForm(id) {
 // ---------- 사이즈 비교 ----------
 async function renderCompare(params) {
   setTitle('사이즈 비교', 'compare');
-  const items = (await db.getAll()).filter((it) => Object.keys(it.measurements ?? {}).length);
+  const items = (await db.getAll()).filter((it) => safeItemId(it.id) && Object.hasOwn(CATEGORIES, it.category) && Object.values(it.measurements ?? {}).some(Number.isFinite));
   if (!items.length) {
     view.innerHTML = '<div class="empty"><p>비교하려면 먼저 실측 수치가 있는 옷을 등록하세요.</p><a class="btn primary" href="#/new">옷 등록</a></div>';
     return;
@@ -351,7 +378,7 @@ async function renderCompare(params) {
           ${Object.entries(CATEGORIES).map(([ck, c]) => {
             const group = items.filter((it) => it.category === ck);
             return group.length ? `<optgroup label="${c.label}">${group.map((it) =>
-              `<option value="${it.id}" ${it.id === preferred.id ? 'selected' : ''}>${esc(it.brand)} ${esc(it.name || it.code)} (${esc(it.size)})${it.fit ? ' · ' + FIT[it.fit] : ''}</option>`).join('')}</optgroup>` : '';
+              `<option value="${safeItemId(it.id)}" ${it.id === preferred.id ? 'selected' : ''}>${esc(it.brand)} ${esc(it.name || it.code)} (${esc(it.size)})${safeFit(it.fit) ? ' · ' + FIT[safeFit(it.fit)] : ''}</option>`).join('')}</optgroup>` : '';
           }).join('')}
         </select>
       </label>
@@ -367,7 +394,7 @@ async function renderCompare(params) {
 
   const draw = () => {
     const ref = items.find((it) => it.id === refSel.value);
-    const table = parseSizeTable(paste.value);
+    const table = parsedTable(paste.value);
     if (!paste.value.trim()) {
       out.innerHTML = `<section class="panel"><h3>기준: ${esc(ref.name || ref.code)} (${esc(ref.size)})</h3>
         <div class="measure-grid">${measureKeysFor(ref.category, ref.measurements).map((k) =>
@@ -376,7 +403,7 @@ async function renderCompare(params) {
     }
     if (!table) { out.innerHTML = '<p class="hint warn pad">사이즈표를 읽지 못했어요. 항목 이름(총장, 가슴단면 등)까지 같이 복사해 주세요.</p>'; return; }
 
-    const keys = table.keys.filter((k) => ref.measurements[k] != null);
+    const keys = table.keys.filter((k) => Number.isFinite(ref.measurements[k]));
     if (!keys.length) { out.innerHTML = '<p class="hint warn pad">기준 옷과 겹치는 측정 항목이 없어요. 같은 종류의 옷을 기준으로 골라보세요.</p>'; return; }
 
     const scored = table.rows.map((r) => {
@@ -390,7 +417,7 @@ async function renderCompare(params) {
     out.innerHTML = `
       <section class="panel">
         <h3>추천 사이즈: <span class="accent">${esc(best.size)}</span></h3>
-        <p class="hint">기준 옷과 항목별 평균 차이 ${best.score.toFixed(1)}cm${ref.fit && ref.fit !== 'good' ? ` · 기준 옷 착용감이 '${FIT[ref.fit]}'이었으니 감안하세요` : ''}</p>
+        <p class="hint">기준 옷과 항목별 평균 차이 ${best.score.toFixed(1)}cm${safeFit(ref.fit) && ref.fit !== 'good' ? ` · 기준 옷 착용감이 '${FIT[safeFit(ref.fit)]}'이었으니 감안하세요` : ''}</p>
         <div class="table-wrap"><table class="size-table">
           <thead><tr><th>사이즈</th>${keys.map((k) => `<th>${MEASURES[k].label}</th>`).join('')}<th>평균차</th></tr></thead>
           <tbody>
@@ -419,6 +446,7 @@ async function renderSettings() {
     <section class="panel">
       <h3>백업</h3>
       <p class="hint">데이터는 이 기기 안에만 저장돼요. 기기를 바꾸거나 앱을 지우기 전에 백업 파일을 저장하세요. (등록된 옷 ${items.length}벌)</p>
+      <p class="hint">백업은 암호화되지 않은 JSON 파일이에요. 사진, 메모, 실측 수치가 포함돼요.</p>
       <div class="actions">
         <button class="btn" id="export">백업 파일 저장</button>
         <label class="btn">백업 불러오기<input type="file" accept="application/json,.json" id="import" hidden></label>
@@ -444,11 +472,15 @@ async function renderSettings() {
     const file = e.target.files[0];
     if (!file) return;
     try {
-      const n = await db.importJSON(await file.text());
+      if (file.size > MAX_BACKUP_BYTES) throw new Error('백업 파일은 25 MiB 이하여야 합니다.');
+      const n = await db.importJSON(await file.text(), (count) => confirm(`기존 옷 ${count}벌을 백업 내용으로 덮어쓸까요?`));
+      if (n === null) return;
       toast(`${n}벌을 불러왔어요.`);
       renderSettings();
     } catch (err) {
       toast(`불러오기 실패: ${err.message}`);
+    } finally {
+      e.target.value = '';
     }
   });
 }

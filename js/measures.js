@@ -34,7 +34,7 @@ export const COLORS = ['블랙', '화이트', '아이보리', '그레이', '차�
 
 /** 카테고리에 표시할 측정 키 + 해당 아이템에 실제 값이 있는 추가 키 */
 export function measureKeysFor(category, values = {}) {
-  const base = CATEGORIES[category]?.measures ?? CATEGORIES.etc.measures;
-  const extra = Object.keys(values).filter((k) => !base.includes(k) && values[k] != null && MEASURES[k]);
+  const base = Object.hasOwn(CATEGORIES, category) ? CATEGORIES[category].measures : CATEGORIES.etc.measures;
+  const extra = Object.keys(values ?? {}).filter((k) => !base.includes(k) && values[k] != null && Object.hasOwn(MEASURES, k));
   return [...base, ...extra];
 }

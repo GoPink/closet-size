@@ -1,0 +1,54 @@
+<!DOCTYPE html><meta charset="utf-8"><title>backup test</title><pre id="out">running</pre>
+<script type="module">
+// 백업 내보내기/불러오기와 악성 백업 차단을 확인한다. 실제 데이터에 쓰므로 별도 포트에서 실행할 것.
+const out = document.getElementById('out');
+if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+  out.textContent = '이 테스트는 로컬에서만 실행됩니다.';
+  throw new Error('Local test only');
+}
+let done = false;
+(function tick() { if (!done) setTimeout(tick, 20); })(); // 헤드리스 가상시간이 DB 작업을 기다리도록
+const db = await import('../js/db.js');
+const log = [];
+const check = (name, ok) => log.push(`${ok ? 'PASS' : 'FAIL'} ${name}`);
+const rejects = async (fn) => { try { await fn(); return false; } catch { return true; } };
+
+const base = { id: 'test-1', category: 'top', brand: '스파오', code: 'SP1', size: 'M', measurements: { length: 70, chest: 55 },
+  sizeTable: { keys: ['length', 'chest'], halved: [], orientation: 'rows', rows: [{ size: 'M', values: { length: 70, chest: 55 } }] },
+  fit: 'good', photo: null, url: 'https://spao.com/x', price: 29900, createdAt: 1, updatedAt: 1 };
+const wrap = (items) => JSON.stringify({ app: 'closet', version: 1, items });
+
+try {
+  await db.remove('test-1'); await db.remove('test-2');
+  check('정상 백업 불러오기', (await db.importJSON(wrap([base]))) === 1 && (await db.get('test-1'))?.measurements.chest === 55);
+  check('겹치는 ID, 덮어쓰기 거절 시 변경 없음', (await db.importJSON(wrap([{ ...base, size: 'L' }]), () => false)) === null && (await db.get('test-1')).size === 'M');
+  check('겹치는 ID, 덮어쓰기 승인 시 반영', (await db.importJSON(wrap([{ ...base, size: 'L' }]), () => true)) === 1 && (await db.get('test-1')).size === 'L');
+
+  const exported = await db.exportJSON();
+  check('내보낸 백업을 다시 불러오기', (await db.importJSON(exported, () => true)) >= 1);
+
+  const bad = {
+    '사진에 HTML 주입': { photo: 'data:image/jpeg;base64,AAAA" onerror="alert(1)' },
+    'javascript: 링크': { url: 'javascript:alert(1)' },
+    'http 링크': { url: 'http://example.com' },
+    'ID에 HTML 주입': { id: '"><img src=x>' },
+    '착용감 클래스 주입': { fit: 'good" onclick="x' },
+    '없는 카테고리': { category: '__proto__' },
+    '측정값 __proto__ 키': { measurements: JSON.parse('{"__proto__": 1}') },
+    '측정값이 문자열': { measurements: { length: '<b>70</b>' } },
+    '사이즈표 값 문자열': { sizeTable: { ...base.sizeTable, rows: [{ size: 'M', values: { length: 'x' } }] } },
+  };
+  for (const [name, patch] of Object.entries(bad)) {
+    check(`차단: ${name}`, await rejects(() => db.importJSON(wrap([{ ...base, id: 'test-2', ...patch }]), () => true)));
+  }
+  check('잘못된 항목이 섞이면 전체 취소', await rejects(() => db.importJSON(wrap([{ ...base, id: 'test-2' }, { ...base, id: 'test-3', url: 'javascript:1' }]))) && !(await db.get('test-2')));
+  check('없는 옷 조회 시 undefined', (await db.get('no-such-id')) === undefined);
+  check('다른 앱 JSON 거부', await rejects(() => db.importJSON(JSON.stringify({ items: [base] }))));
+
+  await db.remove('test-1'); await db.remove('test-2');
+} catch (err) {
+  log.push('ERROR ' + err.message);
+}
+done = true;
+out.textContent = log.join('\n');
+</script>

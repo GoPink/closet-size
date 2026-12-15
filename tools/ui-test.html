@@ -1,6 +1,10 @@
 <!DOCTYPE html><meta charset="utf-8"><title>ui test</title><pre id="out">running</pre>
-<iframe id="f" src="../index.html#/new" style="width:390px;height:844px"></iframe>
+<iframe id="f" style="width:390px;height:844px"></iframe>
 <script type="module">
+if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+  document.getElementById('out').textContent = '이 테스트는 로컬에서만 실행됩니다.';
+  throw new Error('Local test only');
+}
 const log = [];
 window.onerror = (m) => { document.getElementById('out').textContent = 'ERR ' + m; };
 window.onunhandledrejection = (e) => { document.getElementById('out').textContent = 'ERR ' + e.reason; };
@@ -8,6 +12,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const waitFor = async (fn, label) => { for (let i = 0; i < 3000; i++) { try { if (fn()) return; } catch {} await wait(20); } throw new Error('timeout: ' + label); };
 const flush = () => document.getElementById('out').textContent = log.join('\n');
 const f = document.getElementById('f');
+f.src = '../index.html#/new';
 for (let i = 0; i < 100 && !f.contentDocument?.querySelector('form'); i++) await wait(100);
 await wait(200);
 const d = f.contentDocument, w = f.contentWindow;
